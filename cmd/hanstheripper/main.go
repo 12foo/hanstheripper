@@ -135,7 +135,7 @@ func runServe(args []string) error {
 		if err := prober.IsReady(); err != nil {
 			logger.Warn("ffprobe is not ready", "path", cfg.FFprobe, "error", err)
 		}
-		encoder := ffmpeg.NewEncoder(execx.ExecRunner{}, ffmpeg.Options{Binary: cfg.FFmpeg})
+		encoder := ffmpeg.NewEncoder(execx.ExecRunner{}, prober, ffmpeg.Options{Binary: cfg.FFmpeg})
 		if err := encoder.IsReady(); err != nil {
 			logger.Warn("ffmpeg is not ready", "path", cfg.FFmpeg, "error", err)
 		}

@@ -172,27 +172,10 @@ type RecoveryReport struct {
 	PublishesResumed int
 }
 
-// ClaimEncode claims the oldest title whose rip is finished and whose publish
-// state is pending.
-func (db *DB) ClaimEncode(ctx context.Context) (*domain.Title, error) {
-	return nil, notImplemented("claim encode")
-}
-
 // ClaimPublish claims the oldest title whose encode is finished and whose
 // publish state is pending.
 func (db *DB) ClaimPublish(ctx context.Context) (*domain.Title, error) {
 	return nil, notImplemented("claim publish")
-}
-
-// SetEncoded records a finished encode and the ffprobe result that verified
-// it.
-func (db *DB) SetEncoded(ctx context.Context, titleID int64, path string, media domain.Media) error {
-	return notImplemented("set encoded")
-}
-
-// SetEncodeFailed records a failed encode and the log that explains it.
-func (db *DB) SetEncodeFailed(ctx context.Context, titleID int64, message, logPath string) error {
-	return notImplemented("set encode failed")
 }
 
 // SetPublished records a published file.

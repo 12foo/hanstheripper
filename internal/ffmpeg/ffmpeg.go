@@ -16,15 +16,17 @@ package ffmpeg
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"time"
 
 	"hanstheripper/internal/domain"
 	"hanstheripper/internal/execx"
-	"hanstheripper/internal/stub"
 	"hanstheripper/internal/tool"
 )
 
@@ -101,6 +103,11 @@ type EncodeSpec struct {
 	// Trim is nil for a full-length title and set for a split row. A trim
 	// maps to -ss before -i and -t for the duration.
 	Trim *domain.Trim
+	// Expected is the duration the output should have: the title duration
+	// for a full-length title and the trim duration for a split row. The
+	// encoder reports progress against it, and the caller verifies the
+	// encoded file against it.
+	Expected time.Duration
 	// SourceHeight is the height of the first video stream of In, as ffprobe
 	// reported it. It decides whether the preset's scaling arguments are
 	// used; zero means the height is unknown, and nothing is scaled then.
@@ -127,7 +134,11 @@ type EncodeSpec struct {
 // EncodeResult is the outcome of one successful encode, including the ffprobe
 // run that verifies the output.
 type EncodeResult struct {
-	Path  string
+	// Path is the temporary file ffmpeg wrote. The caller verifies the
+	// result and renames it to the output path; the rename is what makes the
+	// file the one the publisher picks up.
+	Path string
+	// Media is what ffprobe reported about the temporary file.
 	Media domain.Media
 }
 
@@ -148,9 +159,14 @@ func NewProber(runner execx.Runner, opts Options) Prober {
 }
 
 // NewEncoder returns an Encoder that runs opts.Binary, which must be ffmpeg.
+// The prober is used to inspect the encoded file before Encode returns; a nil
+// prober makes Encode fail instead of returning an unchecked result.
 // Construction cannot fail; IsReady reports whether the binary can be used.
-func NewEncoder(runner execx.Runner, opts Options) Encoder {
-	return &encoder{runner: runner, opts: opts}
+func NewEncoder(runner execx.Runner, prober Prober, opts Options) Encoder {
+	if runner == nil {
+		runner = execx.ExecRunner{}
+	}
+	return &encoder{runner: runner, prober: prober, opts: opts}
 }
 
 type prober struct {
@@ -174,6 +190,7 @@ func (p *prober) Version(ctx context.Context) (string, error) {
 
 type encoder struct {
 	runner execx.Runner
+	prober Prober
 	opts   Options
 }
 
@@ -196,7 +213,56 @@ func (e *encoder) CheckPreset(ctx context.Context, preset Preset) error {
 }
 
 func (e *encoder) Encode(ctx context.Context, spec EncodeSpec) (EncodeResult, error) {
-	return EncodeResult{}, fmt.Errorf("ffmpeg: %s: %w", spec.In, stub.ErrNotImplemented)
+	bin, err := tool.Open("ffmpeg", e.opts.Binary)
+	if err != nil {
+		return EncodeResult{}, fmt.Errorf("ffmpeg: %s: %w", spec.In, err)
+	}
+	args, err := BuildArgs(spec)
+	if err != nil {
+		return EncodeResult{}, fmt.Errorf("ffmpeg: %s: %w", spec.In, err)
+	}
+
+	temporary := TemporaryPath(spec.Out)
+	if spec.Log != nil {
+		fmt.Fprintf(spec.Log, "ffmpeg %s\n", strings.Join(args, " "))
+	}
+
+	var stderrTail []string
+	exit, err := e.runner.Run(ctx, execx.Cmd{
+		Path: bin.Path,
+		Args: args,
+		Env:  []string{"LC_ALL=C"},
+	}, execx.SinkFunc{
+		OnStdout: progressSink(spec),
+		OnStderr: func(line []byte) {
+			text := string(line)
+			if spec.Log != nil {
+				fmt.Fprintln(spec.Log, text)
+			}
+			stderrTail = appendTail(stderrTail, text, errorDetailLines)
+		},
+	})
+	if err != nil {
+		return EncodeResult{}, fmt.Errorf("ffmpeg: %s: %w", spec.In, err)
+	}
+	if exit.Code != 0 {
+		if detail := strings.Join(stderrTail, "; "); detail != "" {
+			return EncodeResult{}, fmt.Errorf("ffmpeg: %s: exited with status %d: %s",
+				spec.In, exit.Code, detail)
+		}
+		return EncodeResult{}, fmt.Errorf("ffmpeg: %s: exited with status %d", spec.In, exit.Code)
+	}
+
+	// The output is probed before the caller renames it, so a file that
+	// ffmpeg claimed to write but did not finish cannot reach the library.
+	if e.prober == nil {
+		return EncodeResult{}, fmt.Errorf("ffmpeg: %s: no ffprobe is configured", spec.In)
+	}
+	media, err := e.prober.Probe(ctx, temporary)
+	if err != nil {
+		return EncodeResult{}, fmt.Errorf("ffmpeg: %s: %w", spec.In, err)
+	}
+	return EncodeResult{Path: temporary, Media: media}, nil
 }
 
 // CheckPreset runs a very short encode with the preset's video arguments
@@ -295,7 +361,40 @@ func ScaleHeight(sourceHeight, maxHeight int) int {
 // stream whose language matches one of the audio tracks is copied. A language
 // without subtitle streams simply contributes none.
 func BuildArgs(spec EncodeSpec) ([]string, error) {
-	return nil, fmt.Errorf("ffmpeg: build arguments: %w", stub.ErrNotImplemented)
+	if err := ValidateSpec(spec); err != nil {
+		return nil, err
+	}
+
+	args := []string{"-nostdin", "-y"}
+	if spec.Trim != nil {
+		// -ss before -i makes ffmpeg seek instead of decoding everything up
+		// to the start, and -t bounds how much input is read after the seek.
+		args = append(args, "-ss", seconds(spec.Trim.Start), "-t", seconds(spec.Trim.Duration))
+	}
+	args = append(args, "-i", spec.In)
+
+	if len(spec.CustomArgs) > 0 {
+		// The operator's list is the whole content argument list. Only the
+		// arguments no list can do without are added below.
+		args = append(args, spec.CustomArgs...)
+	} else {
+		args = append(args, "-map", "0:v:0")
+		args = append(args, spec.Preset.Args...)
+		if ScaleHeight(spec.SourceHeight, spec.Preset.MaxHeight) > 0 {
+			args = append(args, spec.Preset.ScalingArgs...)
+		}
+		args = appendAudioArgs(args, spec.Audio)
+		// The rip already filtered the subtitle streams by language, so every
+		// subtitle stream that is left is copied.
+		args = append(args, "-map", "0:s?", "-c:s", "copy")
+	}
+
+	chapters := "0"
+	if !spec.MapChapters {
+		chapters = "-1"
+	}
+	args = append(args, "-map_chapters", chapters, "-progress", "pipe:1", "-nostats", TemporaryPath(spec.Out))
+	return args, nil
 }
 
 // ValidateSpec checks the rules the encoder relies on: exactly one default
@@ -303,5 +402,165 @@ func BuildArgs(spec EncodeSpec) ([]string, error) {
 // path. It is called at startup for the configured lists and again for every
 // spec.
 func ValidateSpec(spec EncodeSpec) error {
-	return fmt.Errorf("ffmpeg: validate spec: %w", stub.ErrNotImplemented)
+	var errs []error
+
+	if strings.TrimSpace(spec.In) == "" {
+		errs = append(errs, errors.New("the input path is empty"))
+	}
+	if strings.TrimSpace(spec.Out) == "" {
+		errs = append(errs, errors.New("the output path is empty"))
+	}
+	if spec.Trim != nil {
+		if spec.Trim.Start < 0 {
+			errs = append(errs, fmt.Errorf("the trim starts at %s", spec.Trim.Start))
+		}
+		if spec.Trim.Duration <= 0 {
+			errs = append(errs, fmt.Errorf("the trim lasts %s", spec.Trim.Duration))
+		}
+	}
+
+	if len(spec.CustomArgs) == 0 && len(spec.Preset.Args) == 0 {
+		errs = append(errs, errors.New("the video format has no arguments"))
+	}
+	for _, arg := range spec.CustomArgs {
+		if arg == "-i" {
+			errs = append(errs, errors.New("custom_args must not contain -i; the input file is supplied by the encoder"))
+		}
+	}
+
+	defaults := 0
+	for i, track := range spec.Audio {
+		where := fmt.Sprintf("audio track %d", i)
+		if track.Source < 0 {
+			errs = append(errs, fmt.Errorf("%s has source %d", where, track.Source))
+		}
+		if track.Codec == "" {
+			errs = append(errs, fmt.Errorf("%s has no codec", where))
+		}
+		if track.Channels <= 0 {
+			errs = append(errs, fmt.Errorf("%s has %d channels", where, track.Channels))
+		}
+		if track.Bitrate == "" {
+			errs = append(errs, fmt.Errorf("%s has no bitrate", where))
+		}
+		if track.Language == "" {
+			errs = append(errs, fmt.Errorf("%s has no language", where))
+		}
+		if track.Default {
+			defaults++
+		}
+	}
+	if len(spec.Audio) > 0 && defaults != 1 {
+		errs = append(errs, fmt.Errorf("exactly one audio track must be the default, found %d", defaults))
+	}
+
+	return errors.Join(errs...)
+}
+
+// TemporaryPath returns the name ffmpeg writes. It carries the output
+// extension so that ffmpeg picks the same container as for the final name,
+// and it sits beside the output so the rename stays in one directory.
+func TemporaryPath(out string) string { return out + ".tmp.mkv" }
+
+// appendAudioArgs emits the audio group. One -map per track names the source
+// track by its position among the input's audio tracks; the -c:a:N, -ac:a:N,
+// and -b:a:N flags name the output track by the same position.
+func appendAudioArgs(args []string, tracks []AudioTrack) []string {
+	for i, track := range tracks {
+		n := strconv.Itoa(i)
+		args = append(args,
+			"-map", "0:a:"+strconv.Itoa(track.Source),
+			"-c:a:"+n, track.Codec,
+			"-ac:a:"+n, strconv.Itoa(track.Channels),
+			"-b:a:"+n, track.Bitrate,
+			"-metadata:s:a:"+n, "language="+track.Language,
+		)
+		if track.Title != "" {
+			args = append(args, "-metadata:s:a:"+n, "title="+track.Title)
+		}
+		disposition := "0"
+		if track.Default {
+			disposition = "default"
+		}
+		args = append(args, "-disposition:a:"+n, disposition)
+	}
+	return args
+}
+
+// seconds formats a duration for an ffmpeg time argument. Milliseconds are
+// the finest precision a trim needs and ffmpeg accepts a decimal number of
+// seconds everywhere a time is expected.
+func seconds(d time.Duration) string {
+	return strconv.FormatFloat(d.Seconds(), 'f', 3, 64)
+}
+
+// errorDetailLines is how many stderr lines are kept for the error message. A
+// failing ffmpeg explains itself in the last few lines; the whole log would
+// make the message unreadable in the interface.
+const errorDetailLines = 10
+
+func appendTail(tail []string, line string, limit int) []string {
+	tail = append(tail, line)
+	if len(tail) > limit {
+		tail = tail[len(tail)-limit:]
+	}
+	return tail
+}
+
+// progressSink turns ffmpeg's -progress output into progress reports. The
+// line format is one key=value pair per line; out_time_us is the output
+// position in microseconds. out_time is the same value in clock notation and
+// is read when a build does not report the microseconds.
+func progressSink(spec EncodeSpec) func([]byte) {
+	return func(line []byte) {
+		if spec.Progress == nil {
+			return
+		}
+		key, value, ok := strings.Cut(string(line), "=")
+		if !ok {
+			return
+		}
+
+		var done time.Duration
+		switch key {
+		case "out_time_us":
+			microseconds, err := strconv.ParseInt(value, 10, 64)
+			if err != nil || microseconds < 0 {
+				return
+			}
+			done = time.Duration(microseconds) * time.Microsecond
+		case "out_time":
+			parsed, ok := parseClock(value)
+			if !ok {
+				return
+			}
+			done = parsed
+		default:
+			return
+		}
+
+		spec.Progress(domain.Progress{Stage: domain.StageEncode, Done: done, Total: spec.Expected})
+	}
+}
+
+// parseClock reads ffmpeg's HH:MM:SS.ffffff notation.
+func parseClock(value string) (time.Duration, bool) {
+	parts := strings.Split(value, ":")
+	if len(parts) != 3 {
+		return 0, false
+	}
+	hours, err := strconv.ParseInt(parts[0], 10, 64)
+	if err != nil {
+		return 0, false
+	}
+	minutes, err := strconv.ParseInt(parts[1], 10, 64)
+	if err != nil {
+		return 0, false
+	}
+	secondsPart, err := strconv.ParseFloat(parts[2], 64)
+	if err != nil {
+		return 0, false
+	}
+	return time.Duration(hours)*time.Hour + time.Duration(minutes)*time.Minute +
+		time.Duration(secondsPart*float64(time.Second)), true
 }

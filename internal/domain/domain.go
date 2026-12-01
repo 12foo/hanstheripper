@@ -114,6 +114,12 @@ type Track struct {
 	Language string
 	Title    string
 	Channels int
+	// Width and Height are filled for a video stream and are zero
+	// otherwise. The encoder needs the source height to decide whether a
+	// format's scaling arguments apply, and it verifies the height of the
+	// encoded picture against what it expected.
+	Width    int
+	Height   int
 	Lossless bool
 	Forced   bool
 	Default  bool
@@ -283,8 +289,8 @@ type Title struct {
 	RipLogPath string
 	RipPath    string
 	// Info is the MakeMKV report for this title, recorded by a scan. Media is
-	// what ffprobe reports about the ripped file, which exists only after a
-	// rip has produced it.
+	// what ffprobe reports about the file that exists: the ripped file after
+	// the rip, and the encoded file after the encode.
 	Info  *TitleInfo
 	Media *Media
 

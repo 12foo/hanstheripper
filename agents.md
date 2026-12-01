@@ -105,6 +105,21 @@ loop stops claiming when the staging filesystem has no room for the largest rema
 plus a margin, and ejects the disc once no title is left pending or ripping. Startup recovery
 puts a rip that a shutdown interrupted back to pending.
 
+A ripped title is encoded into one library file. The encode worker claims the oldest title
+whose rip is finished and builds the encode from the stored ffprobe result of the ripped file:
+the source height decides whether the format's scaling arguments apply, and each configured
+audio target gets one track per kept language, chosen by channel count first and by the
+lossless flag on a tie, so that a native mix is preferred over a downmix. The configured video
+format names an entry in `presets.json`; the encoder turns it into the video flags, copies
+every subtitle stream the rip left, and maps the chapters for a full-length title but not for a
+split row. A non-empty `custom_args` replaces the generated video, audio, and subtitle flags.
+The encode writes to a temporary name and is verified with ffprobe against the expected
+duration, the picture height, one audio track per language and target with the declared codec,
+and the copied subtitles. A channel count that is lower than the target and a lost chapter
+list are warnings rather than failures, because channels are never invented. The file is
+renamed only after it passes. A failure is retried up to three times before the title becomes
+`failed`, and startup recovery puts an interrupted encode back to pending.
+
 The MakeMKV key is managed. A `makemkv_key` entered in the configuration is written to
 `settings.conf` and overrides the beta key. Without one, the server fetches the current beta
 key from the MakeMKV forum when MakeMKV rejects the stored key or reports an expired
@@ -112,6 +127,6 @@ evaluation period, writes it to `settings.conf`, and retries the failed info or 
 fetched key stays in `settings.conf`, so later jobs do not fetch it again; fetches are limited
 to one every five minutes.
 
-The metadata lookup, the encode and publish stages, the split, remap, delete, and manual eject
-actions, and the notes field are not written yet. Their workers claim nothing and their
-endpoints answer 501.
+The metadata lookup, the publish stage, the split, remap, delete, and manual eject actions, and
+the notes field are not written yet. The publish worker claims nothing and its endpoints
+answer 501.

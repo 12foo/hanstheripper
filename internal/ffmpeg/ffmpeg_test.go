@@ -103,14 +103,14 @@ func TestProberIsNotReadyForMissingBinary(t *testing.T) {
 func TestEncoderReady(t *testing.T) {
 	path := fakeBinary(t, t.TempDir(), "ffmpeg", "true")
 
-	encoder := NewEncoder(nil, Options{Binary: path})
+	encoder := NewEncoder(nil, nil, Options{Binary: path})
 	if err := encoder.IsReady(); err != nil {
 		t.Fatalf("IsReady: %v", err)
 	}
 }
 
 func TestEncoderIsNotReadyForMissingBinary(t *testing.T) {
-	encoder := NewEncoder(nil, Options{Binary: filepath.Join(t.TempDir(), "absent")})
+	encoder := NewEncoder(nil, nil, Options{Binary: filepath.Join(t.TempDir(), "absent")})
 	if err := encoder.IsReady(); err == nil {
 		t.Fatal("IsReady accepted a binary that does not exist")
 	}
@@ -132,7 +132,7 @@ func TestProberReportsVersion(t *testing.T) {
 func TestEncoderReportsVersion(t *testing.T) {
 	path := fakeBinary(t, t.TempDir(), "ffmpeg", "echo 'ffmpeg version test'")
 
-	encoder := NewEncoder(nil, Options{Binary: path})
+	encoder := NewEncoder(nil, nil, Options{Binary: path})
 	version, err := encoder.Version(context.Background())
 	if err != nil {
 		t.Fatalf("Version: %v", err)

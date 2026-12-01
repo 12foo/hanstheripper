@@ -45,7 +45,8 @@ func TestProbeParsesTheReport(t *testing.T) {
 	runner := &scriptedRunner{stdout: []string{`{
 		"format": {"duration": "3600.500000", "size": "1234"},
 		"streams": [
-			{"codec_type": "video", "codec_name": "h264", "profile": "High"},
+			{"codec_type": "video", "codec_name": "h264", "profile": "High",
+			 "width": 1920, "height": 1080},
 			{"codec_type": "audio", "codec_name": "truehd", "channels": 8,
 			 "tags": {"language": "eng", "title": "Surround"}, "disposition": {"default": 1}},
 			{"codec_type": "subtitle", "codec_name": "subrip",
@@ -73,6 +74,11 @@ func TestProbeParsesTheReport(t *testing.T) {
 	}
 	if len(media.Tracks) != 3 {
 		t.Fatalf("got %d tracks, want 3 (the attachment is not a media stream)", len(media.Tracks))
+	}
+
+	video := media.TracksOf(domain.TrackVideo)
+	if len(video) != 1 || video[0].Width != 1920 || video[0].Height != 1080 {
+		t.Errorf("video tracks = %+v", video)
 	}
 
 	audio := media.TracksOf(domain.TrackAudio)

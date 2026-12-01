@@ -90,6 +90,8 @@ type probeOutput struct {
 		CodecName   string            `json:"codec_name"`
 		Profile     string            `json:"profile"`
 		Channels    int               `json:"channels"`
+		Width       int               `json:"width"`
+		Height      int               `json:"height"`
 		Duration    string            `json:"duration"`
 		Tags        map[string]string `json:"tags"`
 		Disposition struct {
@@ -122,6 +124,8 @@ func parseProbeOutput(data []byte) (domain.Media, error) {
 			Language: stream.Tags["language"],
 			Title:    stream.Tags["title"],
 			Channels: stream.Channels,
+			Width:    stream.Width,
+			Height:   stream.Height,
 			Lossless: isLossless(stream.CodecName, stream.Profile),
 			Forced:   stream.Disposition.Forced != 0,
 			Default:  stream.Disposition.Default != 0,

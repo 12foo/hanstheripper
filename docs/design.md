@@ -454,7 +454,7 @@ CREATE TABLE titles (
     rip_error      TEXT,
     rip_log_path   TEXT,
     rip_path       TEXT,
-    streams_json   TEXT,                -- ffprobe output of the ripped file
+    streams_json   TEXT,                -- ffprobe output of the ripped file, then of the encoded file
 
     pub_state      TEXT NOT NULL,       -- pending | encoding | encoded | publishing | published | failed | skipped
     pub_attempt    INTEGER NOT NULL DEFAULT 0,
@@ -477,8 +477,8 @@ Notes on the schema:
   interface can show where the file will end up. The unique index catches two titles being
   mapped to the same output file.
 - `published_path` is kept because the remap action renames published files in place.
-- `streams_json` is the result of `ffprobe` on the ripped file, not the MakeMKV report. It
-  describes what actually exists.
+- `streams_json` is the result of `ffprobe` on the file that exists: the ripped file after the
+  rip, and the encoded file after the encode. It describes what actually exists.
 - `info_json` holds the MakeMKV report for the title, so that the interface can show the
   chapters, the segment map, and the streams of a scanned disc without reading a log file.
   The MakeMKV title index inside it is only ever valid for the run that produced it.

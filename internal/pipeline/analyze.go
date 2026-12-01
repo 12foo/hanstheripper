@@ -99,7 +99,8 @@ func (w *analyzer) scan(ctx context.Context) error {
 	}
 	if !present {
 		w.app.clearCurrentDisc()
-		return w.app.scanFailed(fmt.Errorf("no disc in %s", drv.Device()))
+		w.app.log.Info("drive is empty", "device", drv.Device())
+		return nil
 	}
 
 	// Mounting is only needed for hashing. MakeMKV reads the block device

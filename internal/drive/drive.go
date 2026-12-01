@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -52,22 +51,20 @@ func Open(devicePath string) (Drive, error) {
 
 func (d *device) Device() string { return d.path }
 
-// Present reports whether media is in the drive. The kernel exposes the media
-// size in sysfs, which needs no privileges and does not spin up the disc. A
-// drive without a disc reports zero sectors.
+// Present reports whether media is in the drive. blockdev asks the device
+// itself, which is the part that knows whether a disc is inserted. The sysfs
+// size attribute is not used: for an optical drive it can keep the size of the
+// previous disc after the media has been removed, which would lead to a mount
+// attempt on an empty drive.
+//
+// A drive with no medium is not an error. Other failures, such as a missing
+// block device, are returned.
 func (d *device) Present(ctx context.Context) (bool, error) {
-	name := filepath.Base(d.path)
-	if data, err := os.ReadFile(filepath.Join("/sys", "class", "block", name, "size")); err == nil {
-		sectors, parseErr := strconv.ParseInt(strings.TrimSpace(string(data)), 10, 64)
-		if parseErr == nil {
-			return sectors > 0, nil
-		}
-	}
-
-	// The device is not backed by a block device in sysfs (a loop device, a
-	// test double). Ask blockdev instead.
 	out, err := run(ctx, "blockdev", "--getsize64", d.path)
 	if err != nil {
+		if isNoMedium(err.Error()) {
+			return false, nil
+		}
 		return false, fmt.Errorf("drive %s: query media: %w", d.path, err)
 	}
 	size, parseErr := strconv.ParseInt(strings.TrimSpace(out), 10, 64)
@@ -75,6 +72,15 @@ func (d *device) Present(ctx context.Context) (bool, error) {
 		return false, fmt.Errorf("drive %s: query media: unexpected output %q", d.path, strings.TrimSpace(out))
 	}
 	return size > 0, nil
+}
+
+// isNoMedium recognizes the messages blockdev and the kernel use for an empty
+// optical drive. The wording differs between systems, so the check covers the
+// common forms rather than matching one exact string.
+func isNoMedium(message string) bool {
+	message = strings.ToLower(message)
+	return strings.Contains(message, "no medium") ||
+		strings.Contains(message, "medium not present")
 }
 
 // WithMount implements Drive. An already mounted device is used where it is

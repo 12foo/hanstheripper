@@ -18,12 +18,13 @@ import (
 
 // fakeDrive mounts a directory that the test prepared instead of a real disc.
 type fakeDrive struct {
-	root string
+	root  string
+	empty bool
 }
 
 func (d fakeDrive) Device() string { return "/dev/fake" }
 
-func (d fakeDrive) Present(ctx context.Context) (bool, error) { return true, nil }
+func (d fakeDrive) Present(ctx context.Context) (bool, error) { return !d.empty, nil }
 
 func (d fakeDrive) WithMount(ctx context.Context, fn func(root string) error) error {
 	return fn(d.root)
@@ -309,7 +310,35 @@ func TestAnalyzerLeavesACompletedDiscInHistory(t *testing.T) {
 	}
 }
 
-func TestAnalyzerReportsNoDisc(t *testing.T) {
+func TestAnalyzerTreatsAnEmptyDriveAsEmpty(t *testing.T) {
+	app, db, _ := testScanApp(t, Drivers{MakeMKV: fakeMakeMKV{}}, &fakeDrive{empty: true})
+	app.setCurrentDisc("previous")
+
+	if err := newAnalyzer(app).scan(context.Background()); err != nil {
+		t.Fatalf("scan of an empty drive: %v", err)
+	}
+
+	status := app.ScanStatus()
+	if status.Error != "" {
+		t.Errorf("empty drive reported an error: %q", status.Error)
+	}
+	if status.FinishedAt.IsZero() {
+		t.Error("the scan of an empty drive did not finish")
+	}
+	if app.currentDisc() != "" {
+		t.Errorf("the empty drive kept a current disc: %q", app.currentDisc())
+	}
+
+	discs, err := db.ListDiscs(context.Background(), "")
+	if err != nil {
+		t.Fatalf("ListDiscs: %v", err)
+	}
+	if len(discs) != 0 {
+		t.Fatalf("the empty drive recorded %d discs", len(discs))
+	}
+}
+
+func TestAnalyzerReportsANonVideoDisc(t *testing.T) {
 	app, _, _ := testScanApp(t, Drivers{MakeMKV: fakeMakeMKV{}}, &fakeDrive{root: t.TempDir()})
 	app.RequestScan()
 

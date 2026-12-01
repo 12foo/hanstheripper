@@ -120,7 +120,7 @@ esac
 	}
 }
 
-func TestPresentUsesBlockdevWhenSysfsIsAbsent(t *testing.T) {
+func TestPresentUsesBlockdev(t *testing.T) {
 	dir := t.TempDir()
 	fakeTool(t, dir, "blockdev", `echo 12345`)
 	prependPath(t, dir)
@@ -132,6 +132,32 @@ func TestPresentUsesBlockdevWhenSysfsIsAbsent(t *testing.T) {
 	}
 	if !present {
 		t.Fatal("Present = false for a device with a size")
+	}
+}
+
+func TestPresentReportsAnEmptyDrive(t *testing.T) {
+	dir := t.TempDir()
+	fakeTool(t, dir, "blockdev", `echo "blockdev: cannot open $2: No medium found" >&2; exit 1`)
+	prependPath(t, dir)
+
+	drv, _ := Open("/dev/empty")
+	present, err := drv.Present(context.Background())
+	if err != nil {
+		t.Fatalf("Present on an empty drive: %v", err)
+	}
+	if present {
+		t.Fatal("Present = true for a drive with no medium")
+	}
+}
+
+func TestPresentReportsOtherBlockdevFailures(t *testing.T) {
+	dir := t.TempDir()
+	fakeTool(t, dir, "blockdev", `echo "blockdev: cannot open $2: Permission denied" >&2; exit 1`)
+	prependPath(t, dir)
+
+	drv, _ := Open("/dev/broken")
+	if _, err := drv.Present(context.Background()); err == nil {
+		t.Fatal("Present hid a blockdev failure that is not an empty drive")
 	}
 }
 

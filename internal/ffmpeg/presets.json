@@ -1,0 +1,121 @@
+[
+  {
+    "id": "hevc-quality",
+    "name": "🐌 x265 · libx265 · source",
+    "args": ["-c:v", "libx265", "-crf", "22", "-preset", "medium"],
+    "max_height": 0,
+    "scaling_args": []
+  },
+  {
+    "id": "hevc-quality-1080p",
+    "name": "🐌 x265 · libx265 · 1080p",
+    "args": ["-c:v", "libx265", "-crf", "22", "-preset", "medium"],
+    "max_height": 1080,
+    "scaling_args": ["-vf", "scale=-2:1080"]
+  },
+  {
+    "id": "avc-quality",
+    "name": "🐌 x264 · libx264 · source",
+    "args": ["-c:v", "libx264", "-crf", "20", "-preset", "medium"],
+    "max_height": 0,
+    "scaling_args": []
+  },
+  {
+    "id": "avc-quality-1080p",
+    "name": "🐌 x264 · libx264 · 1080p",
+    "args": ["-c:v", "libx264", "-crf", "20", "-preset", "medium"],
+    "max_height": 1080,
+    "scaling_args": ["-vf", "scale=-2:1080"]
+  },
+  {
+    "id": "hevc-nvenc-quality",
+    "name": "⚡ x265 · hevc_nvenc · source",
+    "args": ["-c:v", "hevc_nvenc", "-preset", "p5", "-cq", "22", "-b:v", "0"],
+    "max_height": 0,
+    "scaling_args": []
+  },
+  {
+    "id": "hevc-nvenc-quality-1080p",
+    "name": "⚡ x265 · hevc_nvenc · 1080p",
+    "args": ["-c:v", "hevc_nvenc", "-preset", "p5", "-cq", "22", "-b:v", "0"],
+    "max_height": 1080,
+    "scaling_args": ["-vf", "scale=-2:1080"]
+  },
+  {
+    "id": "avc-nvenc-quality",
+    "name": "⚡ x264 · h264_nvenc · source",
+    "args": ["-c:v", "h264_nvenc", "-preset", "p5", "-cq", "20", "-b:v", "0"],
+    "max_height": 0,
+    "scaling_args": []
+  },
+  {
+    "id": "avc-nvenc-quality-1080p",
+    "name": "⚡ x264 · h264_nvenc · 1080p",
+    "args": ["-c:v", "h264_nvenc", "-preset", "p5", "-cq", "20", "-b:v", "0"],
+    "max_height": 1080,
+    "scaling_args": ["-vf", "scale=-2:1080"]
+  },
+  {
+    "id": "hevc-qsv-quality",
+    "name": "⚡ x265 · hevc_qsv · source",
+    "args": ["-c:v", "hevc_qsv", "-preset", "medium", "-global_quality", "22"],
+    "max_height": 0,
+    "scaling_args": []
+  },
+  {
+    "id": "hevc-qsv-quality-1080p",
+    "name": "⚡ x265 · hevc_qsv · 1080p",
+    "args": ["-c:v", "hevc_qsv", "-preset", "medium", "-global_quality", "22"],
+    "max_height": 1080,
+    "scaling_args": ["-vf", "scale=-2:1080"]
+  },
+  {
+    "id": "avc-qsv-quality",
+    "name": "⚡ x264 · h264_qsv · source",
+    "args": ["-c:v", "h264_qsv", "-preset", "medium", "-global_quality", "20"],
+    "max_height": 0,
+    "scaling_args": []
+  },
+  {
+    "id": "avc-qsv-quality-1080p",
+    "name": "⚡ x264 · h264_qsv · 1080p",
+    "args": ["-c:v", "h264_qsv", "-preset", "medium", "-global_quality", "20"],
+    "max_height": 1080,
+    "scaling_args": ["-vf", "scale=-2:1080"]
+  },
+  {
+    "id": "hevc-amf-quality",
+    "name": "⚡ x265 · hevc_amf · source",
+    "args": ["-c:v", "hevc_amf", "-quality", "balanced", "-qp_i", "22", "-qp_p", "22"],
+    "max_height": 0,
+    "scaling_args": []
+  },
+  {
+    "id": "hevc-amf-quality-1080p",
+    "name": "⚡ x265 · hevc_amf · 1080p",
+    "args": ["-c:v", "hevc_amf", "-quality", "balanced", "-qp_i", "22", "-qp_p", "22"],
+    "max_height": 1080,
+    "scaling_args": ["-vf", "scale=-2:1080"]
+  },
+  {
+    "id": "avc-amf-quality",
+    "name": "⚡ x264 · h264_amf · source",
+    "args": ["-c:v", "h264_amf", "-quality", "balanced", "-qp_i", "20", "-qp_p", "20"],
+    "max_height": 0,
+    "scaling_args": []
+  },
+  {
+    "id": "avc-amf-quality-1080p",
+    "name": "⚡ x264 · h264_amf · 1080p",
+    "args": ["-c:v", "h264_amf", "-quality", "balanced", "-qp_i", "20", "-qp_p", "20"],
+    "max_height": 1080,
+    "scaling_args": ["-vf", "scale=-2:1080"]
+  },
+  {
+    "id": "copy",
+    "name": "⧉ copy · source",
+    "args": ["-c:v", "copy"],
+    "max_height": 0,
+    "scaling_args": []
+  }
+]

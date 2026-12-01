@@ -1,0 +1,12 @@
+# Compiled binary produced by `go build`.
+/hanstheripper
+
+# Runtime configuration written next to the executable. It is generated from
+# defaults on first start and may contain a TMDb API key.
+/hanstheripper.toml
+
+# Bundled third-party ffmpeg distribution (430 MB of binaries and HTML docs).
+/ffmpeg81/
+
+# Local harness configuration.
+/.pi/

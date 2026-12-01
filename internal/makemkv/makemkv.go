@@ -1,0 +1,133 @@
+// Package makemkv drives makemkvcon and parses its robot-mode output.
+//
+// The package deliberately has two levels. The Driver runs processes and owns
+// nothing else. The pure helpers on domain.DiscInfo (IndexMap, selection rule
+// building) hold the logic that is easy to get wrong and cheap to test.
+package makemkv
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"regexp"
+	"strings"
+
+	"hanstheripper/internal/domain"
+	"hanstheripper/internal/execx"
+	"hanstheripper/internal/stub"
+	"hanstheripper/internal/tool"
+)
+
+// Driver is the MakeMKV command-line tool.
+type Driver interface {
+	// IsReady reports whether the makemkvcon executable can be used.
+	IsReady() error
+
+	// Version reports the version of the makemkvcon executable.
+	Version(ctx context.Context) (string, error)
+
+	// Info runs `makemkvcon -r info` and returns the parsed title and stream
+	// list. The title indices in the result are valid only for this run.
+	Info(ctx context.Context, dev string) (domain.DiscInfo, error)
+
+	// Rip runs `makemkvcon -r mkv` for one title and returns the file it
+	// produced. OutDir belongs to this title alone, so the driver does not
+	// have to guess which of several new files is the result.
+	Rip(ctx context.Context, req RipRequest) (RipResult, error)
+}
+
+// RipRequest describes one title rip.
+type RipRequest struct {
+	Dev string
+	// TitleIndex comes from an info run that was made for this disc and this
+	// process lifetime. It is resolved by source file name, never stored.
+	TitleIndex int
+	// SourceFileName is recorded so that a rip can be verified against the
+	// title it was supposed to produce.
+	SourceFileName string
+	OutDir         string
+	// Log receives the raw robot-mode output. It may be nil.
+	Log io.Writer
+	// Progress may be nil.
+	Progress func(domain.Progress)
+}
+
+// RipResult is the outcome of one successful rip.
+type RipResult struct {
+	Path      string
+	SizeBytes int64
+}
+
+// Options is the configuration the driver needs.
+type Options struct {
+	// Binary is the makemkvcon executable.
+	Binary string
+	// Home is the directory passed to the process as HOME. It holds the
+	// settings.conf that carries the stream selection rule.
+	Home string
+}
+
+// New returns a Driver that runs opts.Binary. Construction cannot fail;
+// IsReady reports whether the binary can be used.
+func New(runner execx.Runner, opts Options) Driver {
+	return &driver{runner: runner, opts: opts}
+}
+
+type driver struct {
+	runner execx.Runner
+	opts   Options
+}
+
+var _ Driver = (*driver)(nil)
+
+func (d *driver) IsReady() error {
+	return tool.Ready("makemkvcon", d.opts.Binary)
+}
+
+// versionPattern finds the version line that makemkvcon prints in robot mode.
+// The tool has no version flag, so Version runs an info command without a
+// source and reads the version from its start-up message.
+var versionPattern = regexp.MustCompile(`MakeMKV v[0-9][^"\r\n]*`)
+
+func (d *driver) Version(ctx context.Context) (string, error) {
+	bin, err := tool.Open("makemkvcon", d.opts.Binary)
+	if err != nil {
+		return "", err
+	}
+	output, err := bin.Output(ctx, "-r", "info")
+	if version := parseVersion(string(output)); version != "" {
+		return version, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return "", fmt.Errorf("makemkvcon: %s reported no version", d.opts.Binary)
+}
+
+func parseVersion(output string) string {
+	match := versionPattern.FindString(output)
+	if match == "" {
+		return ""
+	}
+	return strings.TrimSpace(strings.TrimSuffix(match, " started"))
+}
+
+func (d *driver) Info(ctx context.Context, dev string) (domain.DiscInfo, error) {
+	return domain.DiscInfo{}, fmt.Errorf("makemkv: info %s: %w", dev, stub.ErrNotImplemented)
+}
+
+func (d *driver) Rip(ctx context.Context, req RipRequest) (RipResult, error) {
+	return RipResult{}, fmt.Errorf("makemkv: rip %s title %d: %w", req.Dev, req.TitleIndex, stub.ErrNotImplemented)
+}
+
+// SelectionRule builds the app_DefaultSelectionString value that is written
+// into settings.conf. It always keeps untagged tracks and forced subtitles.
+func SelectionRule(audioLangs, subtitleLangs []string) (string, error) {
+	return "", fmt.Errorf("makemkv: build selection rule: %w", stub.ErrNotImplemented)
+}
+
+// WriteSettings writes settings.conf into opts.Home with the given selection
+// rule.
+func WriteSettings(opts Options, rule string) error {
+	return fmt.Errorf("makemkv: write settings.conf: %w", stub.ErrNotImplemented)
+}

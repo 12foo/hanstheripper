@@ -20,7 +20,6 @@ import (
 	"path/filepath"
 
 	"hanstheripper/internal/domain"
-	"hanstheripper/internal/stub"
 
 	// The pure-Go SQLite driver, as the design requires: the server is one
 	// binary and must not depend on a C toolchain at build time or on a
@@ -172,22 +171,6 @@ type RecoveryReport struct {
 	PublishesResumed int
 }
 
-// ClaimPublish claims the oldest title whose encode is finished and whose
-// publish state is pending.
-func (db *DB) ClaimPublish(ctx context.Context) (*domain.Title, error) {
-	return nil, notImplemented("claim publish")
-}
-
-// SetPublished records a published file.
-func (db *DB) SetPublished(ctx context.Context, titleID int64, publishedPath string) error {
-	return notImplemented("set published")
-}
-
-// SetPublishFailed records a failed publish and the log that explains it.
-func (db *DB) SetPublishFailed(ctx context.Context, titleID int64, message, logPath string) error {
-	return notImplemented("set publish failed")
-}
-
 // SetDiscState stores the derived disc state and the reason for needing
 // information. The single function that changes a title state calls it in the
 // same transaction, so the stored disc state cannot diverge.
@@ -207,8 +190,8 @@ func (db *DB) SetDiscState(ctx context.Context, discID string, state domain.Disc
 //
 // A title in publishing is not reset here. The rename that makes it visible
 // may already have happened, and the publish stage is the only place that can
-// tell a half-finished copy from a finished one. The count is reported so the
-// publisher can resume those rows when it exists.
+// tell a half-finished copy from a finished one. The count is reported for
+// the log; the publisher resumes those rows itself.
 func (db *DB) RecoverInFlight(ctx context.Context) (RecoveryReport, error) {
 	var report RecoveryReport
 
@@ -259,10 +242,6 @@ func (db *DB) RecoverInFlight(ctx context.Context) (RecoveryReport, error) {
 		return report, fmt.Errorf("store: recover in-flight work: %w", err)
 	}
 	return report, nil
-}
-
-func notImplemented(what string) error {
-	return fmt.Errorf("store: %s: %w", what, stub.ErrNotImplemented)
 }
 
 var errNotFound = errors.New("not found")

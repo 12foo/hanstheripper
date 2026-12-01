@@ -238,8 +238,8 @@ func TestEncoderEncodesTheRippedTitle(t *testing.T) {
 	if title.ID != titleID {
 		t.Fatalf("encoded title %d, want %d", title.ID, titleID)
 	}
-	if title.PubAttempt != 1 {
-		t.Errorf("attempt = %d, want 1", title.PubAttempt)
+	if title.PubAttempt != 0 {
+		t.Errorf("attempt = %d, want 0: the publish stage gets its own attempts", title.PubAttempt)
 	}
 	if title.PubError != "" {
 		t.Errorf("pub error = %q, want none", title.PubError)

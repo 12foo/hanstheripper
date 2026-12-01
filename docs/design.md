@@ -72,13 +72,13 @@ the MakeMKV forum when MakeMKV rejects the stored key or reports that the evalua
 expired, writes it to `settings.conf`, and retries the failed operation once. The fetches are
 throttled, and a key that is accepted is not replaced.
 
-The dashboard shows each produced title's rip state and progress. A disc that is waiting for
-staging space is only reported in the log so far.
+The dashboard shows each produced title's rip, encode, and publish state and the progress of
+a running rip or encode. A disc that is waiting for staging space is only reported in the
+log so far.
 
-The metadata lookup, the encode and publish stages, the split, remap, delete, and manual eject
-actions, and the notes field are not implemented. Their workers claim nothing and their
-endpoints answer 501. The hook endpoint and the `hook` command exist; the udev rule that calls
-them is not part of the repository.
+The metadata lookup, the split, remap, delete, and manual eject actions, and the notes field
+are not implemented. Their endpoints answer 501. The hook endpoint and the `hook` command
+exist; the udev rule that calls them is not part of the repository.
 
 ## Terminology
 
@@ -509,7 +509,10 @@ with `role = 'ignore'`.
 
 `pending -> encoding -> encoded -> publishing -> published`
 
-Failure goes to `failed`. `skipped` is used for titles with `role = 'ignore'`.
+Failure goes to `failed`. `skipped` is used for titles with `role = 'ignore'`. A failed
+attempt that will be retried puts the title back to `encoded`, not to `pending`, so a repeated
+publish never encodes the file again. Encoding and publishing share the `pub_attempt` column;
+the encode resets it when it succeeds, so each half is allowed three attempts of its own.
 
 Encoding may only start when `rip_state = 'ripped'`. Publishing may only start when
 `pub_state = 'encoded'`. Nothing else links the two machines.
@@ -809,7 +812,9 @@ happens when the publish is claimed, not at the end, so the failure appears whil
 operator is still able to correct the mapping.
 
 When the disc reaches `done`, the whole staging directory for that disc is removed, including
-the rips and the logs. `failed` is not terminal for this purpose: a disc with a failed title
+the rips and the logs. A crash between the last publish and that removal leaves the directory
+behind, so the publish stage also removes the staging directories of discs that are already
+`done` when it starts. `failed` is not terminal for this purpose: a disc with a failed title
 stays in `active` until the operator retries or dismisses it, which moves that title to
 `skipped`. This keeps the rip available for recovery while the disc is still being processed.
 

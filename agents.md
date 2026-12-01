@@ -120,6 +120,19 @@ list are warnings rather than failures, because channels are never invented. The
 renamed only after it passes. A failure is retried up to three times before the title becomes
 `failed`, and startup recovery puts an interrupted encode back to pending.
 
+An encoded title is published into the library. The publish worker claims the oldest encoded
+title, checks that the destination does not exist, creates the library directory, copies the
+encoded file to a deterministic temporary name in that directory, flushes it, and renames it to
+the mapped path, which is the step that makes the file visible. A file that already exists at
+the destination is not overwritten: the title fails with a collision and waits for the
+operator, who has no skip, replace, or remap action yet. The encoded file is deleted after the
+rename, and the rip files stay until the disc is done. A failed publish goes back to `encoded`
+while attempts are left and to `failed` after the third, so a repeated publish never encodes
+the file again. Startup recovery inspects the destination and the temporary name of a row that
+was left in `publishing` and finishes, renames, or repeats it instead of starting over blindly.
+When the disc reaches `done`, its whole staging directory is removed, and a leftover directory
+of a disc that is already done is removed at startup.
+
 The MakeMKV key is managed. A `makemkv_key` entered in the configuration is written to
 `settings.conf` and overrides the beta key. Without one, the server fetches the current beta
 key from the MakeMKV forum when MakeMKV rejects the stored key or reports an expired
@@ -127,6 +140,5 @@ evaluation period, writes it to `settings.conf`, and retries the failed info or 
 fetched key stays in `settings.conf`, so later jobs do not fetch it again; fetches are limited
 to one every five minutes.
 
-The metadata lookup, the publish stage, the split, remap, delete, and manual eject actions, and
-the notes field are not written yet. The publish worker claims nothing and its endpoints
-answer 501.
+The metadata lookup, the split, remap, delete, and manual eject actions, and the notes field
+are not written yet. Their endpoints answer 501.

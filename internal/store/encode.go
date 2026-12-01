@@ -9,10 +9,11 @@ import (
 	"hanstheripper/internal/domain"
 )
 
-// PubAttemptLimit is how many times one title is tried in the publish state
-// machine before it is marked failed. Encoding and publishing share the
-// counter, because they are two halves of one library file: a title that
-// keeps failing either half is not going to succeed on its own.
+// PubAttemptLimit is how many times one half of the publish state machine is
+// tried before the title is marked failed. The encode and the publish stage
+// share the pub_attempt column, so SetEncoded resets it when the encode
+// succeeds: a title that needed a retry to encode still gets three tries to
+// reach the library.
 const PubAttemptLimit = 3
 
 // ClaimEncode claims the oldest title whose rip is finished and whose publish
@@ -85,12 +86,16 @@ func (db *DB) SetPubLog(ctx context.Context, titleID int64, logPath string) erro
 // it. The encoded file itself is found from the staging layout, which is why
 // no column holds its path: the publisher derives it from the disc and the
 // title id.
+//
+// The attempt counter is reset here, because the counter is shared by the
+// encode and the publish stage and each half is allowed three attempts of its
+// own.
 func (db *DB) SetEncoded(ctx context.Context, titleID int64, media domain.Media) error {
 	return db.updatePub(ctx, titleID, func(tx *sql.Tx, timestamp string) error {
 		_, err := tx.ExecContext(ctx, `
 			UPDATE titles SET
 				pub_state = 'encoded', streams_json = ?,
-				pub_error = NULL, updated_at = ?
+				pub_attempt = 0, pub_error = NULL, updated_at = ?
 			WHERE id = ?`,
 			jsonOrNil(media), timestamp, titleID)
 		if err != nil {

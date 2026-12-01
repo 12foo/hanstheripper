@@ -119,7 +119,7 @@ func (w *encoder) encodeTitle(ctx context.Context, title domain.Title) error {
 		return w.failTitle(ctx, title, "", err)
 	}
 	stem := strconv.FormatInt(title.ID, 10)
-	outPath := filepath.Join(outDir, stem+".mkv")
+	outPath := encodedPath(cfg.StagingDir, title.DiscID, title.ID)
 	logPath := filepath.Join(outDir, stem+".log")
 
 	logFile, err := os.Create(logPath)
@@ -260,6 +260,7 @@ func formatID(spec ffmpeg.EncodeSpec) string {
 // attempts are left and becomes failed after the last one, so a title that
 // keeps failing ends up visible instead of being retried forever.
 func (w *encoder) failTitle(ctx context.Context, title domain.Title, logPath string, cause error) error {
+	recordLogError(logPath, cause)
 	message := cause.Error()
 	db := w.app.deps.Store
 

@@ -85,6 +85,31 @@ func (db *DB) SetRipLog(ctx context.Context, titleID int64, logPath string) erro
 	return requireOneTitle(result, titleID)
 }
 
+// RetryRip puts a failed rip back to pending with a fresh set of attempts.
+// The stored stream list and the recorded path describe the failed file, so
+// they are cleared; the rip writes them again when it succeeds.
+//
+// The publish half is reset as well. A title that is ripped again has no
+// encoded file that the publisher could copy, and a publish failure that
+// reaches this transition is one whose rip file had to be produced again.
+func (db *DB) RetryRip(ctx context.Context, titleID int64) error {
+	return db.updateRip(ctx, titleID, func(tx *sql.Tx, discID, timestamp string) error {
+		_, err := tx.ExecContext(ctx, `
+			UPDATE titles SET
+				rip_state = 'pending', rip_attempt = 0, rip_error = NULL,
+				rip_log_path = NULL, rip_path = NULL, streams_json = NULL,
+				pub_state = 'pending', pub_attempt = 0,
+				pub_error = NULL, pub_log_path = NULL,
+				updated_at = ?
+			WHERE id = ?`,
+			timestamp, titleID)
+		if err != nil {
+			return fmt.Errorf("store: retry rip of title %d: %w", titleID, err)
+		}
+		return nil
+	})
+}
+
 // SetRipped records a finished rip and the ffprobe result that verified it.
 // The disc state is recomputed in the same transaction, so it cannot describe
 // a state the titles are not in.

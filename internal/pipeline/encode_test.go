@@ -244,8 +244,10 @@ func TestEncoderEncodesTheRippedTitle(t *testing.T) {
 	if title.PubError != "" {
 		t.Errorf("pub error = %q, want none", title.PubError)
 	}
-	if title.Media == nil || title.Media.SizeBytes != 400 {
-		t.Errorf("media = %+v, want the encoded file's probe result", title.Media)
+	// The stored stream list stays the probe result of the ripped file, so a
+	// later re-encode reads the right source.
+	if title.Media == nil || title.Media.SizeBytes != 1000 {
+		t.Errorf("media = %+v, want the ripped file's probe result", title.Media)
 	}
 
 	outPath := filepath.Join(cfg.StagingDir, discID, "out", strconv.FormatInt(titleID, 10)+".mkv")

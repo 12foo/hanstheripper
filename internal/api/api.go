@@ -60,6 +60,9 @@ func New(opts Options) http.Handler {
 	mux.HandleFunc("POST /api/hook/disc-inserted", s.scanDisc)
 	mux.HandleFunc("GET /api/drive", s.getDrive)
 	mux.HandleFunc("GET /api/events", s.streamEvents)
+	mux.HandleFunc("POST /api/titles/{id}/retry", s.retryTitle)
+	mux.HandleFunc("POST /api/discs/{id}/retry", s.retryDisc)
+	mux.HandleFunc("DELETE /api/discs/{id}", s.deleteDisc)
 
 	notImplemented := func(w http.ResponseWriter, r *http.Request) {
 		slog.Default().Debug("endpoint not implemented", "method", r.Method, "path", r.URL.Path)
@@ -72,10 +75,8 @@ func New(opts Options) http.Handler {
 		"PATCH /api/discs/{id}",
 		"POST /api/discs/{id}/remap",
 		"POST /api/discs/{id}/eject",
-		"DELETE /api/discs/{id}",
 		"PATCH /api/titles/{id}",
 		"POST /api/titles/{id}/split",
-		"POST /api/titles/{id}/retry",
 		"POST /api/dev/simulate-disc",
 	} {
 		mux.HandleFunc(route, notImplemented)

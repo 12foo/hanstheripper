@@ -16,6 +16,7 @@ import {
   Banner,
   Button,
   Card,
+  ConfirmButton,
   DiscCard,
   EmptyState,
   Layout,
@@ -33,6 +34,10 @@ const state = {
   // only a hint; the title row's state is the truth and remains after the
   // progress event has been forgotten.
   progress: {},
+  // busy is keyed by disc id while a retry or delete request runs, so the
+  // buttons of that disc are disabled instead of sending the action twice.
+  busy: {},
+  actionError: null,
 };
 
 function refresh() {
@@ -88,6 +93,58 @@ function scan() {
     m.redraw();
   });
   refresh();
+}
+
+// discHasFailure says whether the disc has a title the retry action can act
+// on. The decision is the same one the server makes; the button is hidden
+// when there is nothing to retry instead of answering with a conflict.
+function discHasFailure(disc) {
+  return (disc.titles || []).some(
+    (title) => title.rip_state === 'failed' || title.pub_state === 'failed',
+  );
+}
+
+function runDiscAction(disc, action) {
+  if (state.busy[disc.id]) return;
+  state.busy[disc.id] = true;
+  state.actionError = null;
+
+  action()
+    .then(() => refresh())
+    .catch((error) => {
+      state.actionError = error;
+      m.redraw();
+    })
+    .finally(() => {
+      state.busy[disc.id] = false;
+      m.redraw();
+    });
+}
+
+function retryDisc(disc) {
+  runDiscAction(disc, () => api.retryDisc(disc.id));
+}
+
+// deleteDisc removes the record and the working files. Published files stay
+// in the library, and the disc can be scanned again from scratch.
+function deleteDisc(disc) {
+  runDiscAction(disc, () => api.deleteDisc(disc.id));
+}
+
+function discActions(disc) {
+  const busy = state.busy[disc.id] === true;
+
+  return m('div', { class: 'disc__actions' }, [
+    discHasFailure(disc)
+      ? m(Button, { disabled: busy, onclick: () => retryDisc(disc) }, t('discs.retry'))
+      : null,
+    m(ConfirmButton, {
+      disabled: busy,
+      label: t('discs.delete'),
+      confirmLabel: t('common.confirmDelete'),
+      onconfirm: () => deleteDisc(disc),
+    }),
+  ]);
 }
 
 function scanLine(drive) {
@@ -173,7 +230,9 @@ function discList(discs) {
   return m(
     'div',
     { class: 'stack' },
-    discs.map((disc) => m(DiscCard, { key: disc.id, disc, progress: state.progress })),
+    discs.map((disc) =>
+      m(DiscCard, { key: disc.id, disc, progress: state.progress }, discActions(disc)),
+    ),
   );
 }
 
@@ -186,7 +245,16 @@ export const Dashboard = {
     m(Layout, { title: t('nav.dashboard'), subtitle: t('page.dashboard.description') }, [
       m('div', { class: 'stack' }, [
         driveSection(),
-        m(Section, { title: t('discs.title'), description: t('discs.description') }, discList(state.discs)),
+        m(Section, { title: t('discs.title'), description: t('discs.description') }, [
+          state.actionError
+            ? m(
+                Banner,
+                { kind: 'danger', title: t('discs.actionFailed') },
+                state.actionError.message,
+              )
+            : null,
+          discList(state.discs),
+        ]),
       ]),
     ]),
 };

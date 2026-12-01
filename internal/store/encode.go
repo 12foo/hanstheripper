@@ -82,24 +82,42 @@ func (db *DB) SetPubLog(ctx context.Context, titleID int64, logPath string) erro
 	return requireOneTitle(result, titleID)
 }
 
-// SetEncoded records a finished encode and the ffprobe result that verified
-// it. The encoded file itself is found from the staging layout, which is why
-// no column holds its path: the publisher derives it from the disc and the
-// title id.
+// SetEncoded records a finished encode. The encoded file itself is found
+// from the staging layout, which is why no column holds its path: the
+// publisher derives it from the disc and the title id. The stream list keeps
+// describing the ripped file, because that is what an encode reads from.
 //
 // The attempt counter is reset here, because the counter is shared by the
 // encode and the publish stage and each half is allowed three attempts of its
 // own.
-func (db *DB) SetEncoded(ctx context.Context, titleID int64, media domain.Media) error {
+func (db *DB) SetEncoded(ctx context.Context, titleID int64) error {
 	return db.updatePub(ctx, titleID, func(tx *sql.Tx, timestamp string) error {
 		_, err := tx.ExecContext(ctx, `
 			UPDATE titles SET
-				pub_state = 'encoded', streams_json = ?,
-				pub_attempt = 0, pub_error = NULL, updated_at = ?
+				pub_state = 'encoded', pub_attempt = 0,
+				pub_error = NULL, updated_at = ?
 			WHERE id = ?`,
-			jsonOrNil(media), timestamp, titleID)
+			timestamp, titleID)
 		if err != nil {
 			return fmt.Errorf("store: set encoded title %d: %w", titleID, err)
+		}
+		return nil
+	})
+}
+
+// RetryEncode puts a failed encode back to pending with a fresh set of
+// attempts. The stream list still describes the ripped file, so the encode
+// can run again without ripping it first.
+func (db *DB) RetryEncode(ctx context.Context, titleID int64) error {
+	return db.updatePub(ctx, titleID, func(tx *sql.Tx, timestamp string) error {
+		_, err := tx.ExecContext(ctx, `
+			UPDATE titles SET
+				pub_state = 'pending', pub_attempt = 0,
+				pub_error = NULL, pub_log_path = NULL, updated_at = ?
+			WHERE id = ?`,
+			timestamp, titleID)
+		if err != nil {
+			return fmt.Errorf("store: retry encode of title %d: %w", titleID, err)
 		}
 		return nil
 	})

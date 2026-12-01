@@ -46,6 +46,48 @@ export const Button = {
   },
 };
 
+// ConfirmButton runs an action only after a second click. The first click
+// arms it and changes the label, so the operator sees what the next click
+// will do; the arming ends after a few seconds on its own.
+const confirmWindowMS = 5000;
+
+export const ConfirmButton = {
+  oninit: ({ state }) => {
+    state.armed = false;
+    state.timer = null;
+  },
+  onremove: ({ state }) => {
+    clearTimeout(state.timer);
+  },
+  view: ({ attrs, state }) => {
+    const { label, confirmLabel, onconfirm, variant, disabled } = attrs;
+
+    return m(
+      Button,
+      {
+        variant,
+        disabled,
+        onclick: () => {
+          if (!state.armed) {
+            state.armed = true;
+            clearTimeout(state.timer);
+            state.timer = setTimeout(() => {
+              state.armed = false;
+              m.redraw();
+            }, confirmWindowMS);
+            return;
+          }
+
+          clearTimeout(state.timer);
+          state.armed = false;
+          onconfirm();
+        },
+      },
+      state.armed ? confirmLabel : label,
+    );
+  },
+};
+
 // --- surfaces ------------------------------------------------------------
 
 export const Card = {

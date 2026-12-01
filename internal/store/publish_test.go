@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"testing"
-	"time"
 
 	"hanstheripper/internal/domain"
 )
@@ -21,7 +20,7 @@ func encodedDisc(t *testing.T, db *DB, id string) domain.Title {
 	if title.ID != ripped.ID {
 		t.Fatalf("claimed title %d, want %d", title.ID, ripped.ID)
 	}
-	if err := db.SetEncoded(context.Background(), title.ID, domain.Media{Duration: time.Hour}); err != nil {
+	if err := db.SetEncoded(context.Background(), title.ID); err != nil {
 		t.Fatalf("SetEncoded: %v", err)
 	}
 	return *title

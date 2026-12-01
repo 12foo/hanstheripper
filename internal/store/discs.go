@@ -173,6 +173,82 @@ func (db *DB) Titles(ctx context.Context, discID string) ([]domain.Title, error)
 	return titles, nil
 }
 
+// Title returns one title by id.
+func (db *DB) Title(ctx context.Context, id int64) (*domain.Title, error) {
+	row := db.sql.QueryRowContext(ctx, `SELECT `+titleColumns+` FROM titles WHERE id = ?`, id)
+
+	title, err := scanTitle(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("store: title %d: %w", id, errNotFound)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("store: title %d: %w", id, err)
+	}
+	return &title, nil
+}
+
+// ErrDiscBusy means a disc cannot be deleted while one of its titles is
+// ripping, encoding, or publishing.
+var ErrDiscBusy = errors.New("store: a title of the disc is being processed")
+
+// DeleteDisc removes a disc and its titles. It is refused while any title is
+// in a running state: the worker that holds the row would otherwise write to
+// a record that no longer exists.
+//
+// The check and the deletes run in one transaction. The database holds one
+// connection, so no claim can slip in between the check and the delete.
+func (db *DB) DeleteDisc(ctx context.Context, discID string) error {
+	if discID == "" {
+		return errors.New("store: disc id must not be empty")
+	}
+
+	tx, err := db.sql.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("store: delete disc %s: %w", discID, err)
+	}
+	defer tx.Rollback()
+
+	var id string
+	err = tx.QueryRowContext(ctx, `SELECT id FROM discs WHERE id = ?`, discID).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("store: disc %s: %w", discID, errNotFound)
+	}
+	if err != nil {
+		return fmt.Errorf("store: delete disc %s: %w", discID, err)
+	}
+
+	var running int
+	err = tx.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM titles
+		WHERE disc_id = ? AND (rip_state = 'ripping' OR pub_state IN ('encoding', 'publishing'))`,
+		discID).Scan(&running)
+	if err != nil {
+		return fmt.Errorf("store: delete disc %s: %w", discID, err)
+	}
+	if running > 0 {
+		return fmt.Errorf("%w: disc %s has %d titles in progress", ErrDiscBusy, discID, running)
+	}
+
+	if _, err := tx.ExecContext(ctx, `DELETE FROM titles WHERE disc_id = ?`, discID); err != nil {
+		return fmt.Errorf("store: delete disc %s: %w", discID, err)
+	}
+	result, err := tx.ExecContext(ctx, `DELETE FROM discs WHERE id = ?`, discID)
+	if err != nil {
+		return fmt.Errorf("store: delete disc %s: %w", discID, err)
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("store: delete disc %s: %w", discID, err)
+	}
+	if affected != 1 {
+		return fmt.Errorf("store: disc %s: %w", discID, errNotFound)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("store: delete disc %s: %w", discID, err)
+	}
+	return nil
+}
+
 // ListDiscs returns discs, most recently seen first, optionally filtered by
 // state.
 func (db *DB) ListDiscs(ctx context.Context, state domain.DiscState) ([]domain.Disc, error) {

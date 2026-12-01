@@ -85,7 +85,7 @@ func TestClaimEncodeIgnoresATitleThatWasNotRipped(t *testing.T) {
 	}
 }
 
-func TestSetEncodedRecordsTheProbeResult(t *testing.T) {
+func TestSetEncodedKeepsTheRipProbeResult(t *testing.T) {
 	db := openTestDB(t)
 	ripped := rippedDisc(t, db, "disc-1")
 
@@ -96,15 +96,7 @@ func TestSetEncodedRecordsTheProbeResult(t *testing.T) {
 	if err := db.SetPubLog(context.Background(), title.ID, "/staging/disc-1/out/1.log"); err != nil {
 		t.Fatalf("SetPubLog: %v", err)
 	}
-	media := domain.Media{
-		Duration:  time.Hour,
-		SizeBytes: 4321,
-		Tracks: []domain.Track{
-			{Kind: domain.TrackVideo, Codec: "hevc", Width: 1440, Height: 1080},
-			{Kind: domain.TrackAudio, Codec: "aac", Language: "ger", Channels: 2},
-		},
-	}
-	if err := db.SetEncoded(context.Background(), title.ID, media); err != nil {
+	if err := db.SetEncoded(context.Background(), title.ID); err != nil {
 		t.Fatalf("SetEncoded: %v", err)
 	}
 
@@ -119,14 +111,19 @@ func TestSetEncodedRecordsTheProbeResult(t *testing.T) {
 	if got.Pub != domain.PubEncoded {
 		t.Errorf("pub state = %q, want encoded", got.Pub)
 	}
+	if got.PubAttempt != 0 {
+		t.Errorf("attempt = %d, want 0: the publish stage gets its own attempts", got.PubAttempt)
+	}
 	if got.PubError != "" {
 		t.Errorf("pub error = %q, want none", got.PubError)
 	}
 	if got.PubLogPath == "" {
 		t.Error("the publish log path was not kept")
 	}
-	if got.Media == nil || got.Media.Duration != time.Hour || got.Media.SizeBytes != 4321 {
-		t.Errorf("media = %+v, want the encoded file's probe result", got.Media)
+	// The stream list stays the probe result of the ripped file, because the
+	// encode and a later re-encode read from that file.
+	if got.Media == nil || got.Media.SizeBytes != 1234 {
+		t.Errorf("media = %+v, want the ripped file's probe result", got.Media)
 	}
 
 	disc, err := db.Disc(context.Background(), "disc-1")

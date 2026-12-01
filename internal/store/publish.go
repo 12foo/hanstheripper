@@ -124,6 +124,25 @@ func (db *DB) SetPublishFailed(ctx context.Context, titleID int64, message, logP
 	})
 }
 
+// RetryPublish puts a failed publish back to encoded with a fresh set of
+// attempts, so the publisher copies the file again without encoding it. The
+// encoded file must still exist; the caller checks that before choosing this
+// transition.
+func (db *DB) RetryPublish(ctx context.Context, titleID int64) error {
+	return db.updatePub(ctx, titleID, func(tx *sql.Tx, timestamp string) error {
+		_, err := tx.ExecContext(ctx, `
+			UPDATE titles SET
+				pub_state = 'encoded', pub_attempt = 0,
+				pub_error = NULL, pub_log_path = NULL, updated_at = ?
+			WHERE id = ?`,
+			timestamp, titleID)
+		if err != nil {
+			return fmt.Errorf("store: retry publish of title %d: %w", titleID, err)
+		}
+		return nil
+	})
+}
+
 // ResetPublish puts a title back into the state the publisher claims from
 // after a failure that will be retried, or after an interrupted copy was
 // found to be incomplete.

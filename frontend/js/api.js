@@ -57,6 +57,18 @@ export const api = {
   getDisc(id) {
     return request('GET', `/api/discs/${encodeURIComponent(id)}`);
   },
+  retryTitle(id) {
+    return request('POST', `/api/titles/${encodeURIComponent(id)}/retry`);
+  },
+  retryDisc(id) {
+    return request('POST', `/api/discs/${encodeURIComponent(id)}/retry`);
+  },
+  // deleteDisc removes the record and its working files, so the same disc can
+  // be scanned again from scratch. Files that were already published stay in
+  // the library.
+  deleteDisc(id) {
+    return request('DELETE', `/api/discs/${encodeURIComponent(id)}`);
+  },
   getDiscLog(id) {
     return fetch(`/api/discs/${encodeURIComponent(id)}/log`).then((response) => {
       if (!response.ok) throw new ApiError(`log request failed with status ${response.status}`, response.status, null);

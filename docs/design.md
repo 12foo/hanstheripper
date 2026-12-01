@@ -76,9 +76,10 @@ The dashboard shows each produced title's rip, encode, and publish state and the
 a running rip or encode. A disc that is waiting for staging space is only reported in the
 log so far.
 
-The metadata lookup, the split, remap, delete, and manual eject actions, and the notes field
-are not implemented. Their endpoints answer 501. The hook endpoint and the `hook` command
-exist; the udev rule that calls them is not part of the repository.
+The metadata lookup, the split and remap actions, the manual eject action, and the notes
+field are not implemented; their endpoints answer 501. The split and remap actions are
+deliberately not planned. The hook endpoint and the `hook` command exist; the udev rule that
+calls them is not part of the repository.
 
 ## Terminology
 
@@ -394,7 +395,7 @@ Three tables plus a small settings-free configuration file. No event table, no j
 lease table.
 
 ```sql
--- One row per physical disc. Never deleted by the pipeline.
+-- One row per physical disc. Deleted only by the delete action.
 CREATE TABLE discs (
     id               TEXT PRIMARY KEY,   -- SHA-256 hex, or provisional id
     format           TEXT NOT NULL,      -- dvd | bluray | unknown
@@ -454,7 +455,7 @@ CREATE TABLE titles (
     rip_error      TEXT,
     rip_log_path   TEXT,
     rip_path       TEXT,
-    streams_json   TEXT,                -- ffprobe output of the ripped file, then of the encoded file
+    streams_json   TEXT,                -- ffprobe output of the ripped file
 
     pub_state      TEXT NOT NULL,       -- pending | encoding | encoded | publishing | published | failed | skipped
     pub_attempt    INTEGER NOT NULL DEFAULT 0,
@@ -477,8 +478,9 @@ Notes on the schema:
   interface can show where the file will end up. The unique index catches two titles being
   mapped to the same output file.
 - `published_path` is kept because the remap action renames published files in place.
-- `streams_json` is the result of `ffprobe` on the file that exists: the ripped file after the
-  rip, and the encoded file after the encode. It describes what actually exists.
+- `streams_json` is the result of `ffprobe` on the ripped file, not the MakeMKV report. It
+  describes what actually exists, and it is what the encode stage reads, so a re-encode does
+  not have to probe the rip again.
 - `info_json` holds the MakeMKV report for the title, so that the interface can show the
   chapters, the segment map, and the streams of a scanned disc without reading a log file.
   The MakeMKV title index inside it is only ever valid for the run that produced it.
@@ -527,8 +529,8 @@ by the single function that changes a title state, so it never diverges.
 - `ready`: analysis is complete, nothing has started.
 - `active`: at least one title has not reached a terminal state.
 - `done`: every title is `published` or `skipped`. A `failed` title prevents this state until
-  the operator retries it or dismisses it, because the staging directory is deleted when the
-  disc reaches `done`.
+  the operator retries it or deletes the disc, because the staging directory is deleted when
+  the disc reaches `done`.
 - `error`: the disc could not be analyzed after retries, or the disc cannot be read.
 
 ## Scheduling
@@ -807,25 +809,31 @@ Publishing one file works like this:
 6. Delete the encoded temporary file. Rip files are not deleted here.
 
 If a file already exists at `out_path`, the title is not overwritten. The title fails with a
-`collision` error and the operator decides whether to skip, replace, or remap. The check
-happens when the publish is claimed, not at the end, so the failure appears while the
-operator is still able to correct the mapping.
+`collision` error and the operator decides what to do with the existing file. Retrying
+cannot help while it is there. The check happens when the publish is claimed, not at the
+end, so the failure appears while the operator is still able to correct the mapping.
 
 When the disc reaches `done`, the whole staging directory for that disc is removed, including
 the rips and the logs. A crash between the last publish and that removal leaves the directory
 behind, so the publish stage also removes the staging directories of discs that are already
 `done` when it starts. `failed` is not terminal for this purpose: a disc with a failed title
-stays in `active` until the operator retries or dismisses it, which moves that title to
-`skipped`. This keeps the rip available for recovery while the disc is still being processed.
+stays in `active` until the operator retries the title or deletes the disc. This keeps the
+rip available for recovery while the disc is still being processed.
 
-The remap action changes the episode assignment of a published title, recomputes `out_path`,
-and renames the file in place. It does not re-encode. This is the intended way to fix
-out-of-order disc insertion.
+The remap action is not planned. A published file whose name is wrong is moved by hand, and
+the disc record is deleted if the disc has to be produced again.
 
 ## Failure handling and backpressure
 
 - Each stage allows three attempts. After that the title is marked `failed` with a message
-  and the path to its log. There is a retry action per title and per disc.
+  and the path to its log. Retrying a failed title resets the stage that did not finish and
+  gives it a fresh set of attempts; which stage is reset follows what is still on disk, so a
+  publish that failed after a successful encode copies the file again instead of encoding
+  it. A disc-level retry resets every failed title of that disc.
+- Deleting a disc removes its titles, the disc record, and the staging directory, so the
+  same disc can be scanned and mapped again from scratch. Files that were already published
+  stay in the library. A disc with a title that is ripping, encoding, or publishing cannot
+  be deleted.
 - Every external process runs with a timeout and in its own process group. On timeout the
   group is killed. A scratched disc can make MakeMKV hang, and an unattended pipeline must
   not stall on it.
@@ -969,7 +977,8 @@ PUT    /api/discs/{id}/mapping      apply the whole mapping of one disc
 GET    /api/discs/{id}/log          analysis log
 PATCH  /api/discs/{id}              notes
 POST   /api/titles/{id}/split       create split rows
-POST   /api/titles/{id}/retry
+POST   /api/titles/{id}/retry       retry one failed title
+POST   /api/discs/{id}/retry        retry every failed title of a disc
 POST   /api/discs/{id}/remap
 POST   /api/discs/{id}/eject
 DELETE /api/discs/{id}              delete the record and any working files
@@ -979,12 +988,12 @@ POST   /api/dev/simulate-disc       development only, injects a fake disc
 
 The frontend is a Mithril application with four views:
 
-- **Dashboard**: drive state, the current disc, per-title rows for that disc with rip and
-  encode progress, staging disk free space.
+- **Dashboard**: drive state, the current disc, per-title rows for that disc with rip,
+  encode, and publish state and progress, staging disk free space, and the retry and delete
+  actions of each disc.
 - **Review**: discs in `needs_info` with the reason, the prefilled mapping, the streams the
   configuration selects, and the form that applies the mapping.
-- **History**: finished discs, with a detail view that allows remapping, retrying, and
-  deleting.
+- **History**: finished discs, with their published files.
 - **Configuration**: the editor for the TOML file. It shows whether a restart is required
   and lists the validation problems from the server instead of accepting a file that would
   not start.

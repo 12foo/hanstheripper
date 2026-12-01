@@ -125,7 +125,8 @@ title, checks that the destination does not exist, creates the library directory
 encoded file to a deterministic temporary name in that directory, flushes it, and renames it to
 the mapped path, which is the step that makes the file visible. A file that already exists at
 the destination is not overwritten: the title fails with a collision and waits for the
-operator, who has no skip, replace, or remap action yet. The encoded file is deleted after the
+operator to remove or move the existing file; retrying cannot help while it is there. The
+encoded file is deleted after the
 rename, and the rip files stay until the disc is done. A failed publish goes back to `encoded`
 while attempts are left and to `failed` after the third, so a repeated publish never encodes
 the file again. Startup recovery inspects the destination and the temporary name of a row that
@@ -140,5 +141,15 @@ evaluation period, writes it to `settings.conf`, and retries the failed info or 
 fetched key stays in `settings.conf`, so later jobs do not fetch it again; fetches are limited
 to one every five minutes.
 
-The metadata lookup, the split, remap, delete, and manual eject actions, and the notes field
-are not written yet. Their endpoints answer 501.
+A failed title and a disc record can be dealt with from the interface. Retrying a title
+resets the stage that did not finish and gives it a fresh set of attempts; which stage is
+reset follows what is still on disk, so a publish that failed after a successful encode
+copies the file again instead of encoding it, and a title whose ripped file is gone is ripped
+again. Retrying a disc retries all of its failed titles. Deleting a disc removes its titles,
+its record, and its staging directory, so the same disc can be scanned and mapped again from
+scratch; files that were already published stay in the library. A disc with a title that is
+ripping, encoding, or publishing cannot be deleted.
+
+The metadata lookup, the split and remap actions, the manual eject action, and the notes
+field are not written yet. The split and remap actions are deliberately not planned. Their
+endpoints answer 501.

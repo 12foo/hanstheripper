@@ -320,15 +320,11 @@ func (w *publisher) removeFinishedStaging(ctx context.Context) {
 }
 
 func (w *publisher) removeStaging(discID string) {
-	// The disc id is a hash. Refuse anything that is not exactly one path
-	// component, because RemoveAll on a joined path can otherwise reach
-	// outside the staging directory.
-	if discID == "" || filepath.Base(discID) != discID {
-		w.app.log.Error("refusing to remove a suspicious staging directory", "disc", discID)
+	dir, err := discStagingDir(w.app.Config().StagingDir, discID)
+	if err != nil {
+		w.app.log.Error("refusing to remove the staging directory", "disc", discID, "error", err)
 		return
 	}
-
-	dir := filepath.Join(w.app.Config().StagingDir, discID)
 	if _, err := os.Stat(dir); err != nil {
 		if !os.IsNotExist(err) {
 			w.app.log.Warn("could not inspect the staging directory", "disc", discID, "dir", dir, "error", err)

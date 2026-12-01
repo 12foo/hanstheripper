@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -32,6 +33,30 @@ func idle(ctx context.Context) error {
 // the title id rather than stored, so a restart needs no extra state.
 func encodedPath(stagingDir, discID string, titleID int64) string {
 	return filepath.Join(stagingDir, discID, "out", strconv.FormatInt(titleID, 10)+".mkv")
+}
+
+// discStagingDir returns the staging directory of one disc. An empty staging
+// directory or a disc id that is not exactly one path component is refused,
+// because RemoveAll on a joined path could otherwise reach outside the
+// staging area.
+func discStagingDir(stagingRoot, discID string) (string, error) {
+	if stagingRoot == "" {
+		return "", errors.New("the staging directory is not configured")
+	}
+	if discID == "" || filepath.Base(discID) != discID {
+		return "", fmt.Errorf("the disc id %q is not a path component", discID)
+	}
+	return filepath.Join(stagingRoot, discID), nil
+}
+
+// removeStagingDir removes the working files of one disc. A directory that is
+// already gone is not an error.
+func removeStagingDir(stagingRoot, discID string) error {
+	dir, err := discStagingDir(stagingRoot, discID)
+	if err != nil {
+		return err
+	}
+	return os.RemoveAll(dir)
 }
 
 // recordLogError appends a failure reason to a stage log. A tool's own output

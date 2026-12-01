@@ -289,8 +289,8 @@ type Title struct {
 	RipLogPath string
 	RipPath    string
 	// Info is the MakeMKV report for this title, recorded by a scan. Media is
-	// what ffprobe reports about the file that exists: the ripped file after
-	// the rip, and the encoded file after the encode.
+	// what ffprobe reports about the ripped file, which the encode stage reads
+	// again after a publish failure.
 	Info  *TitleInfo
 	Media *Media
 

@@ -182,7 +182,7 @@ func (w *encoder) encodeTitle(ctx context.Context, title domain.Title) error {
 		return w.failTitle(ctx, title, logPath, err)
 	}
 
-	if err := db.SetEncoded(ctx, title.ID, result.Media); err != nil {
+	if err := db.SetEncoded(ctx, title.ID); err != nil {
 		return err
 	}
 

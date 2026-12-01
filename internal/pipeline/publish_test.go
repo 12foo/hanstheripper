@@ -97,7 +97,7 @@ func prepareEncodedTitle(t *testing.T, db *store.DB, cfg config.Config, outPath 
 	if err := db.SetRipped(ctx, stored[0].ID, ripPath, sourceMedia()); err != nil {
 		t.Fatalf("SetRipped: %v", err)
 	}
-	if err := db.SetEncoded(ctx, stored[0].ID, encodedMedia()); err != nil {
+	if err := db.SetEncoded(ctx, stored[0].ID); err != nil {
 		t.Fatalf("SetEncoded: %v", err)
 	}
 

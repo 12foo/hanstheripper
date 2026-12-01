@@ -223,6 +223,10 @@ type Movie struct {
 // Show is the metadata that the mapping stage needs for a disc that belongs
 // to a show.
 type Show struct {
+	// ID is the row id of the show record, which links the discs of one show.
+	// It is zero for a show that has not been stored yet; TMDBID is the
+	// metadata identity.
+	ID     int64
 	TMDBID int
 	Name   string
 	Year   int
@@ -275,9 +279,9 @@ type Title struct {
 	SizeBytes      int64
 	Role           Role
 	Episode        int
-	// EpisodeTitle is the name the operator entered for an episode. Without a
-	// metadata lookup there is nothing to fill it from, and without it the
-	// library path simply ends after the episode number.
+	// EpisodeTitle is the name of an episode. A metadata lookup or the
+	// operator fills it; without it the library path simply ends after the
+	// episode number.
 	EpisodeTitle string
 	// Trim is set only on split rows, which share the ripped file of their
 	// source title.

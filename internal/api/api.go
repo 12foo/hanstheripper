@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"sync"
 
 	"hanstheripper/frontend"
 	"hanstheripper/internal/config"
@@ -36,6 +37,12 @@ type Options struct {
 
 type server struct {
 	opts Options
+
+	// lookup holds the TMDB result the operator selected in the review view.
+	// It lives in memory until the mapping is saved, so a search that is
+	// abandoned or a result that is corrected leaves nothing in the database.
+	lookupMu sync.Mutex
+	lookup   *lookupSuggestion
 }
 
 // New returns the HTTP handler.
@@ -56,6 +63,8 @@ func New(opts Options) http.Handler {
 	mux.HandleFunc("GET /api/discs/{id}/log", s.getDiscLog)
 	mux.HandleFunc("GET /api/discs/{id}/mapping", s.getDiscMapping)
 	mux.HandleFunc("PUT /api/discs/{id}/mapping", s.putDiscMapping)
+	mux.HandleFunc("POST /api/discs/{id}/mapping/lookup", s.lookupDiscTMDB)
+	mux.HandleFunc("GET /api/tmdb/search", s.searchTMDB)
 	mux.HandleFunc("POST /api/discs/scan", s.scanDisc)
 	mux.HandleFunc("POST /api/hook/disc-inserted", s.scanDisc)
 	mux.HandleFunc("GET /api/drive", s.getDrive)

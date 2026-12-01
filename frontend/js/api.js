@@ -81,6 +81,18 @@ export const api = {
   getDiscMapping(id) {
     return request('GET', `/api/discs/${encodeURIComponent(id)}/mapping`);
   },
+  // searchTMDB looks up movie and show names. The results are not stored; they
+  // only live in the form until a mapping is saved.
+  searchTMDB(query, kind) {
+    const params = new URLSearchParams({ query });
+    if (kind) params.set('kind', kind);
+    return request('GET', `/api/tmdb/search?${params.toString()}`);
+  },
+  // lookupDiscTMDB turns one selected TMDB result into a mapping suggestion.
+  // It does not save anything; the operator saves the mapping afterwards.
+  lookupDiscTMDB(id, selection) {
+    return request('POST', `/api/discs/${encodeURIComponent(id)}/mapping/lookup`, selection);
+  },
   // putDiscMapping sends the whole decision at once and answers with the
   // updated disc, including any problem that keeps it in review.
   putDiscMapping(id, decision) {

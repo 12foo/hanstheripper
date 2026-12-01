@@ -102,6 +102,10 @@ func (s *server) getDiscMapping(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// Opening the form starts a new editing session. A result selected in an
+	// earlier session must not be attached to a mapping the operator builds
+	// from scratch, so the remembered lookup is dropped here.
+	s.forgetLookup(disc.ID)
 
 	info := discInfoFrom(*disc, titles)
 	cfg := s.currentConfig()
@@ -184,6 +188,33 @@ func (s *server) putDiscMapping(w http.ResponseWriter, r *http.Request) {
 		State:         state,
 		Reason:        reason,
 	}
+
+	// A TMDB search result lives in memory between the lookup and this save.
+	// It is applied only when the operator kept the kind and, for a series,
+	// the season it was suggested for. A corrected season is a different
+	// episode list, so the stale result is dropped instead of stored.
+	usedLookup := false
+	if match, ok := s.lookupFor(id); ok {
+		applies := match.Kind == domain.Kind(body.Kind)
+		if applies && match.Kind == domain.KindTV {
+			applies = match.Season != nil && match.Season.Number == body.Season
+		}
+		switch {
+		case !applies:
+			s.forgetLookup(id)
+		case match.Kind == domain.KindTV && (match.Show == nil || match.Season == nil):
+			s.forgetLookup(id)
+		default:
+			stored.MetadataSet = true
+			stored.TMDBID = match.TMDBID
+			stored.TMDBJSON = match.TMDBJSON
+			if match.Kind == domain.KindTV {
+				stored.Show = match.Show
+				stored.SeasonInfo = match.Season
+			}
+			usedLookup = true
+		}
+	}
 	for _, assignment := range plan.Assignments {
 		title, found := bySourceName[assignment.SourceFileName]
 		if !found {
@@ -220,6 +251,10 @@ func (s *server) putDiscMapping(w http.ResponseWriter, r *http.Request) {
 			})
 		}
 		return
+	}
+
+	if usedLookup {
+		s.forgetLookup(id)
 	}
 
 	if s.opts.App != nil {

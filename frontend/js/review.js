@@ -129,6 +129,14 @@ function toggle(disc) {
     problems: [],
     suggestions: null,
     decision: null,
+    lookup: {
+      query: '',
+      loading: false,
+      searched: false,
+      error: null,
+      results: [],
+      notes: [],
+    },
   };
 
   api
@@ -182,6 +190,73 @@ function setEpisode(index, number) {
   }
   title.role = 'episode';
   title.episode = number;
+}
+
+// searchTMDB asks the server for movie and show candidates. The result is a
+// transient list in the editor; it is not stored and does not change the disc.
+function searchTMDB() {
+  const editor = state.editor;
+  const query = editor.lookup.query.trim();
+  if (!query || editor.lookup.loading) return;
+
+  editor.lookup.loading = true;
+  editor.lookup.error = null;
+  editor.lookup.results = [];
+  editor.lookup.notes = [];
+  editor.lookup.searched = false;
+
+  api
+    .searchTMDB(query)
+    .then((result) => {
+      if (!state.editor || state.editor.discId !== editor.discId) return;
+      editor.lookup.results = result.results || [];
+      editor.lookup.searched = true;
+    })
+    .catch((error) => {
+      if (!state.editor || state.editor.discId !== editor.discId) return;
+      editor.lookup.error = error;
+    })
+    .finally(() => {
+      if (state.editor && state.editor.discId === editor.discId) {
+        editor.lookup.loading = false;
+      }
+      m.redraw();
+    });
+}
+
+// pickTMDB asks the server what the selected result would map to. The server
+// returns a decision, not a saved mapping, so the operator still reviews and
+// saves the form. A result that does not confirm every title returns notes and
+// a prefill instead of failing.
+function pickTMDB(result) {
+  const editor = state.editor;
+  if (editor.lookup.loading) return;
+
+  editor.lookup.loading = true;
+  editor.lookup.error = null;
+  editor.lookup.notes = [];
+
+  api
+    .lookupDiscTMDB(editor.discId, {
+      kind: result.kind,
+      tmdb_id: result.tmdb_id,
+      season: editor.decision.season || 1,
+    })
+    .then((response) => {
+      if (!state.editor || state.editor.discId !== editor.discId) return;
+      editor.decision = toForm(response.decision);
+      editor.lookup.notes = response.notes || [];
+    })
+    .catch((error) => {
+      if (!state.editor || state.editor.discId !== editor.discId) return;
+      editor.lookup.error = error;
+    })
+    .finally(() => {
+      if (state.editor && state.editor.discId === editor.discId) {
+        editor.lookup.loading = false;
+      }
+      m.redraw();
+    });
 }
 
 function save() {
@@ -300,6 +375,76 @@ const titleDuration = (sourceName) => (titleFact(sourceName) || {}).duration_ms;
 const titleSize = (sourceName) => (titleFact(sourceName) || {}).size_bytes;
 const titleTracks = (sourceName) => (titleFact(sourceName) || {}).tracks;
 
+// lookupView is the fallback for a disc the automatic lookup left in review.
+// A search result only fills the form; it is saved when the operator saves
+// the mapping, so an unsuccessful pick leaves nothing behind.
+function lookupView(editor) {
+  const lookup = editor.lookup;
+
+  return m('div', { class: 'mapping__lookup' }, [
+    m('h3', { class: 'mapping__lookup-title' }, t('review.lookup.title')),
+    m('p', { class: 'mapping__lookup-description' }, t('review.lookup.description')),
+    m('div', { class: 'mapping__lookup-row' }, [
+      m(Field, { id: 'tmdb-query', label: t('review.lookup.query') }, [
+        m(TextInput, {
+          id: 'tmdb-query',
+          value: lookup.query,
+          placeholder: t('review.lookup.placeholder'),
+          oninput: (value) => {
+            lookup.query = value;
+          },
+        }),
+      ]),
+      m(
+        Button,
+        { variant: 'secondary', disabled: lookup.loading, onclick: searchTMDB },
+        lookup.loading ? t('review.lookup.searching') : t('review.lookup.search'),
+      ),
+    ]),
+    lookup.error
+      ? m(Banner, { kind: 'danger', title: t('review.lookup.failed') }, [
+          m('p', {}, lookup.error.message),
+          lookup.error.data && lookup.error.data.problems
+            ? m(ProblemList, { problems: lookup.error.data.problems })
+            : null,
+        ])
+      : null,
+    lookup.notes.length
+      ? m(
+          Banner,
+          { kind: 'info', title: t('review.lookup.notesTitle') },
+          m(
+            'ul',
+            { class: 'mapping__notes' },
+            lookup.notes.map((note, index) => m('li', { key: index }, note)),
+          ),
+        )
+      : null,
+    lookup.results.length
+      ? m(
+          'ul',
+          { class: 'mapping__results' },
+          lookup.results.map((result) =>
+            m('li', { key: `${result.kind}-${result.tmdb_id}`, class: 'mapping__result' }, [
+              m('div', { class: 'mapping__result-text' }, [
+                m('strong', {}, result.title || t('review.lookup.untitled')),
+                result.year ? m('span', { class: 'muted' }, ` (${result.year})`) : null,
+                m(
+                  'span',
+                  { class: 'mapping__result-kind' },
+                  t(result.kind === 'tv' ? 'review.kind.tv' : 'review.kind.movie'),
+                ),
+              ]),
+              m(Button, { onclick: () => pickTMDB(result) }, t('review.lookup.use')),
+            ]),
+          ),
+        )
+      : lookup.searched && !lookup.loading
+        ? m('p', { class: 'muted' }, t('review.lookup.noResults'))
+        : null,
+  ]);
+}
+
 function editorView() {
   const editor = state.editor;
   if (editor.loading) {
@@ -321,6 +466,7 @@ function editorView() {
   const isTV = decision.kind === 'tv';
 
   return m('div', { class: 'mapping' }, [
+    lookupView(editor),
     m('div', { class: 'mapping__fields' }, [
       m(Field, { id: 'mapping-kind', label: t('review.kind.label') }, [
         m(Select, {

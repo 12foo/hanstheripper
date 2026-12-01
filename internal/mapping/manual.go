@@ -17,9 +17,8 @@ type Decision struct {
 	Kind domain.Kind
 	// Movie is used when Kind is KindMovie.
 	Movie domain.Movie
-	// Show and Season are used when Kind is KindTV. The show lives on the disc
-	// record for now: there is no metadata lookup, so there is no show record
-	// to share between the discs of a season.
+	// Show and Season are used when Kind is KindTV. The show record is looked
+	// up when the disc is scanned, so several discs of one season share it.
 	Show   domain.Show
 	Season int
 	// Titles has one entry per title of the disc.
@@ -32,8 +31,8 @@ type TitleDecision struct {
 	Role           domain.Role
 	// Episode is zero unless Role is RoleEpisode.
 	Episode int
-	// EpisodeTitle is the optional name of the episode. It only reaches the
-	// library path; nothing looks it up.
+	// EpisodeTitle is the optional name of the episode. It reaches the library
+	// path; a metadata lookup or the operator fills it.
 	EpisodeTitle string
 }
 

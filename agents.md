@@ -85,11 +85,26 @@ its validation, and the configuration editor work. The database schema is applie
 
 A disc can be scanned and mapped. A scan mounts the disc read-only with udisks, computes the
 identity hash from the navigation files, runs `makemkvcon -r --minlength=0 info`, and records
-the disc and its titles. The review view then asks the operator what the disc holds: a movie
-with one main feature, or a series with a season and one episode per title, prefilled from the
-title lengths and segment maps. Applying the mapping stores the roles, the episode numbers,
-the optional episode titles, and a library path for every produced title, and moves the disc
-to `ready`.
+the disc and its titles. A new disc is then looked up on TMDB with the Blu-ray disc name, the
+name MakeMKV reports, and the mount label. A movie is mapped automatically when the disc
+name carries a year that matches TMDB, the longest title dominates the second longest, and its
+duration matches the TMDB runtime within ten percent. A television disc is mapped
+automatically when every candidate title matches one episode runtime within three minutes or
+eight percent. A show and its season are stored only when a mapping is written, so a
+later disc of the same season reuses the episode list and continues the numbering. A show
+and its seasons are removed when the last disc that refers to them is deleted or falls out
+of the history; a row that never got a disc reference is removed by the same sweep. A disc the
+lookup does not confirm stays in review, where the operator can search TMDB or say what it
+holds: a movie with one main feature, or a series with a season and one episode per title,
+prefilled from the title lengths and segment maps. A TMDB search result fills the form with the
+matched title, year, season, and episode titles but stores nothing; the selected result lives
+in memory until the operator saves it. Applying the mapping stores the roles, the episode
+numbers, the optional episode titles, and a library path for every produced title, and moves
+the disc to `ready`; for a television disc the save also stores the show and season.
+
+A lookup failure is logged and does not fail the scan. A disc whose label is generic is not
+searched at all: searching a label such as `DVDVOLUME` would produce a confident-looking wrong
+match.
 
 Stream selection is generated from the configured languages. The interface shows per track
 whether the rule keeps it, and a disc whose produced titles would be ripped without audio
@@ -150,6 +165,5 @@ its record, and its staging directory, so the same disc can be scanned and mappe
 scratch; files that were already published stay in the library. A disc with a title that is
 ripping, encoding, or publishing cannot be deleted.
 
-The metadata lookup, the split and remap actions, the manual eject action, and the notes
-field are not written yet. The split and remap actions are deliberately not planned. Their
-endpoints answer 501.
+The split and remap actions, the manual eject action, and the notes field are not written yet.
+The split and remap actions are deliberately not planned. Their endpoints answer 501.

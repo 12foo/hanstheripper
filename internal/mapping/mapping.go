@@ -10,12 +10,15 @@ package mapping
 
 import (
 	"fmt"
+	"math"
 	"strings"
+	"time"
 
 	"hanstheripper/internal/config"
 	"hanstheripper/internal/domain"
 	"hanstheripper/internal/ffmpeg"
 	"hanstheripper/internal/lang"
+	"hanstheripper/internal/naming"
 	"hanstheripper/internal/selection"
 	"hanstheripper/internal/stub"
 )
@@ -55,16 +58,255 @@ type Warning struct {
 	Message string
 }
 
-// Movie plans a movie disc: the main feature, and everything else ignored.
+// Movie plans a movie disc: the longest title is the main feature and every
+// other title is ignored. The plan is resolved only when the disc confirms the
+// metadata: the longest title must dominate the second longest and its
+// duration must be close to the runtime TMDB reports. Otherwise the plan is a
+// suggestion and the disc waits for the operator.
 func Movie(disc domain.DiscInfo, movie domain.Movie, cfg config.Config) (Plan, error) {
-	return Plan{}, fmt.Errorf("mapping: plan movie %q: %w", movie.Title, stub.ErrNotImplemented)
+	if len(disc.Titles) == 0 {
+		return Plan{}, fmt.Errorf("mapping: plan movie %q: the disc reported no titles", movie.Title)
+	}
+	if strings.TrimSpace(movie.Title) == "" {
+		return Plan{}, fmt.Errorf("mapping: plan movie: the metadata has no title")
+	}
+
+	path, err := naming.MoviePath(cfg.MoviesRoot, movie)
+	if err != nil {
+		return Plan{}, fmt.Errorf("mapping: plan movie %q: %w", movie.Title, err)
+	}
+
+	ordered := sortedTitles(disc.Titles)
+	main := longest(ordered)
+	mainDuration, secondDuration := durations(ordered, main)
+
+	plan := Plan{Assignments: make([]Assignment, 0, len(ordered))}
+	for _, title := range ordered {
+		assignment := Assignment{SourceFileName: title.SourceFileName, Role: domain.RoleIgnore}
+		if title.SourceFileName == main {
+			assignment.Role = domain.RoleMain
+			assignment.OutPath = path
+		}
+		plan.Assignments = append(plan.Assignments, assignment)
+	}
+
+	if secondDuration > 0 && mainDuration*10 < secondDuration*13 {
+		plan.Notes = append(plan.Notes, fmt.Sprintf(
+			"the longest title is %s and the second longest is %s, so no title stands out as the main feature",
+			mainDuration.Round(time.Second), secondDuration.Round(time.Second)))
+	}
+	if movie.Runtime <= 0 {
+		plan.Notes = append(plan.Notes, "the metadata has no runtime, so the duration cannot confirm the main feature")
+	} else if difference(mainDuration, movie.Runtime) > movie.Runtime/10 {
+		plan.Notes = append(plan.Notes, fmt.Sprintf(
+			"the longest title is %s but the metadata reports %s",
+			mainDuration.Round(time.Second), movie.Runtime.Round(time.Second)))
+	}
+
+	if len(plan.Notes) == 0 {
+		plan.Reason = domain.ReasonNone
+	} else {
+		plan.Reason = domain.ReasonMapping
+	}
+	return plan, nil
 }
 
 // TV plans a television disc. alreadyAssigned is the highest episode number
 // already assigned to this show and season by earlier discs, so that episode
 // numbering continues instead of restarting at one.
+//
+// The candidates are the titles that are long enough after the play-alls and
+// duplicates are removed, in source file name order. When every candidate
+// matches exactly one episode of the season by duration, the plan is resolved
+// and carries the real episode numbers and titles. Otherwise the plan numbers
+// the candidates in order after alreadyAssigned and waits for the operator.
 func TV(disc domain.DiscInfo, show domain.Show, season domain.Season, cfg config.Config, alreadyAssigned int) (Plan, error) {
-	return Plan{}, fmt.Errorf("mapping: plan %q season %d: %w", show.Name, season.Number, stub.ErrNotImplemented)
+	if strings.TrimSpace(show.Name) == "" {
+		return Plan{}, fmt.Errorf("mapping: plan season %d: the metadata has no show name", season.Number)
+	}
+	if season.Number < 0 {
+		return Plan{}, fmt.Errorf("mapping: plan %q: season %d is not valid", show.Name, season.Number)
+	}
+
+	candidates := episodeCandidates(disc.Titles, cfg.MinTitleSeconds)
+	matched, complete := matchEpisodes(candidates, season.Episodes)
+
+	plan := Plan{Assignments: make([]Assignment, 0, len(disc.Titles))}
+	byName := make(map[string]Assignment, len(candidates))
+
+	number := alreadyAssigned
+	for _, title := range candidates {
+		episode, ok := matched[title.SourceFileName]
+		if complete && ok {
+			number = episode.Number
+		} else {
+			number++
+			episode = domain.Episode{Number: number}
+			if stored := episodeAt(season.Episodes, number); stored != nil {
+				episode.Title = stored.Title
+			}
+		}
+
+		path, err := naming.EpisodePath(cfg.TVRoot, show, episode, season.Number)
+		if err != nil {
+			return Plan{}, fmt.Errorf("mapping: plan %q season %d: %w", show.Name, season.Number, err)
+		}
+		byName[title.SourceFileName] = Assignment{
+			SourceFileName: title.SourceFileName,
+			Role:           domain.RoleEpisode,
+			Episode:        episode.Number,
+			EpisodeTitle:   episode.Title,
+			OutPath:        path,
+		}
+	}
+
+	for _, title := range sortedTitles(disc.Titles) {
+		if assignment, ok := byName[title.SourceFileName]; ok {
+			plan.Assignments = append(plan.Assignments, assignment)
+			continue
+		}
+		plan.Assignments = append(plan.Assignments, Assignment{
+			SourceFileName: title.SourceFileName,
+			Role:           domain.RoleIgnore,
+		})
+	}
+
+	if !complete {
+		plan.Reason = domain.ReasonMapping
+		if len(season.Episodes) == 0 {
+			plan.Notes = append(plan.Notes, "the metadata has no episode list for this season")
+		} else if len(candidates) == 0 {
+			plan.Notes = append(plan.Notes, "the disc has no title long enough to be an episode")
+		} else {
+			plan.Notes = append(plan.Notes, "the title durations do not match the episode runtimes")
+		}
+		return plan, nil
+	}
+
+	plan.Reason = domain.ReasonNone
+	return plan, nil
+}
+
+// episodeCandidates returns the titles that can be an episode, in source file
+// name order: the titles that are long enough, without the play-alls and
+// without duplicates.
+func episodeCandidates(titles []domain.TitleInfo, minSeconds int) []domain.TitleInfo {
+	minimum := int64(0)
+	if minSeconds > 0 {
+		minimum = int64(minSeconds) * 1000
+	}
+
+	ordered := sortedTitles(titles)
+	long := make([]domain.TitleInfo, 0, len(ordered))
+	for _, title := range ordered {
+		if title.Duration.Milliseconds() < minimum {
+			continue
+		}
+		long = append(long, title)
+	}
+
+	kept := make([]domain.TitleInfo, 0, len(long))
+	for _, title := range long {
+		if isPlayAll(title, long) {
+			continue
+		}
+		if isDuplicate(title, kept) {
+			continue
+		}
+		kept = append(kept, title)
+	}
+	return kept
+}
+
+// matchEpisodes pairs candidates with episodes by runtime. It reports the
+// pairings and whether every candidate matched exactly one episode and no
+// episode matched twice. A runtime of zero matches nothing, because it would
+// otherwise match every title.
+func matchEpisodes(candidates []domain.TitleInfo, episodes []domain.Episode) (map[string]domain.Episode, bool) {
+	matched := make(map[string]domain.Episode, len(candidates))
+	if len(candidates) == 0 || len(episodes) == 0 {
+		return matched, false
+	}
+
+	used := make(map[int]bool, len(candidates))
+	for _, candidate := range candidates {
+		var (
+			best      *domain.Episode
+			bestDiff  time.Duration
+			ambiguous bool
+		)
+		for i := range episodes {
+			episode := &episodes[i]
+			if episode.Runtime <= 0 {
+				continue
+			}
+			diff := difference(candidate.Duration, episode.Runtime)
+			if diff > episodeTolerance(episode.Runtime) {
+				continue
+			}
+			switch {
+			case best == nil || diff < bestDiff:
+				best, bestDiff, ambiguous = episode, diff, false
+			case diff == bestDiff:
+				// Two episodes fit the title equally well; a guess would be
+				// as likely wrong as right, so the plan waits.
+				ambiguous = true
+			}
+		}
+		if best == nil || ambiguous {
+			return matched, false
+		}
+		if used[best.Number] {
+			return matched, false
+		}
+		used[best.Number] = true
+		matched[candidate.SourceFileName] = *best
+	}
+	return matched, true
+}
+
+// episodeTolerance is the allowance for a runtime comparison: three minutes
+// or eight percent, whichever is larger.
+func episodeTolerance(runtime time.Duration) time.Duration {
+	tolerance := time.Duration(math.Round(float64(runtime) * 0.08))
+	if constant := 3 * time.Minute; tolerance < constant {
+		tolerance = constant
+	}
+	return tolerance
+}
+
+// durations returns the duration of the title with the given source file name
+// and the next longest duration among the other titles.
+func durations(titles []domain.TitleInfo, main string) (mainDuration, secondDuration time.Duration) {
+	for _, title := range titles {
+		if title.SourceFileName == main {
+			mainDuration = title.Duration
+			continue
+		}
+		if title.Duration > secondDuration {
+			secondDuration = title.Duration
+		}
+	}
+	return mainDuration, secondDuration
+}
+
+// difference returns the absolute difference between two durations.
+func difference(a, b time.Duration) time.Duration {
+	if a > b {
+		return a - b
+	}
+	return b - a
+}
+
+// episodeAt returns the episode with one number, or nil when the season has
+// no such episode.
+func episodeAt(episodes []domain.Episode, number int) *domain.Episode {
+	for i := range episodes {
+		if episodes[i].Number == number {
+			return &episodes[i]
+		}
+	}
+	return nil
 }
 
 // StreamSelection decides, per track of one title, whether the MakeMKV

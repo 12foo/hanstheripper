@@ -243,6 +243,9 @@ func (db *DB) DeleteDisc(ctx context.Context, discID string) error {
 	if affected != 1 {
 		return fmt.Errorf("store: disc %s: %w", discID, errNotFound)
 	}
+	if err := pruneOrphanedMetadata(ctx, tx); err != nil {
+		return fmt.Errorf("store: delete disc %s: %w", discID, err)
+	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("store: delete disc %s: %w", discID, err)
 	}

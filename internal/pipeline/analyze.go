@@ -15,12 +15,12 @@ import (
 
 // analyzer turns a disc that is in the drive into a set of title rows.
 //
-// Analysis is not implemented yet: the worker mounts the disc, computes the
-// identity hash, reads the MakeMKV title list, and records what it found. It
-// does not look up metadata, does not decide which title is the main feature
-// or which episode, and does not resolve the stream selection. The disc is
-// therefore stored as needing information, with the reason "mapping", and
-// every title has the role "unknown".
+// The worker mounts the disc, computes the identity hash, reads the MakeMKV
+// title list, and records what it found. For a new disc it then asks TMDB what
+// the disc holds and applies the mapping when the metadata confirms the title
+// lengths. A disc that the lookup leaves unresolved is stored as needing
+// information, with the reason "mapping", and every title keeps the role
+// "unknown" so the operator decides.
 //
 // Triggers are the startup scan and the manual scan endpoint. They are
 // coalesced: a disc that is already being analyzed is not analyzed twice.
@@ -88,7 +88,16 @@ func (w *analyzer) scan(ctx context.Context) error {
 			"device", drv.Device(), "reason", "the drive is busy with a rip")
 		return nil
 	}
-	defer w.app.releaseDrive()
+	// The drive is released before the metadata lookup. TMDB does not need
+	// the disc, and a rip must not wait for a network request.
+	driveHeld := true
+	releaseDrive := func() {
+		if driveHeld {
+			w.app.releaseDrive()
+			driveHeld = false
+		}
+	}
+	defer releaseDrive()
 
 	w.app.setScanRunning()
 	defer w.app.setScanFinished()
@@ -199,6 +208,19 @@ func (w *analyzer) scan(ctx context.Context) error {
 	// A known disc inserted again is current too: its earlier rips may still
 	// be unfinished.
 	w.app.setCurrentDisc(disc.ID)
+	releaseDrive()
+	if created {
+		// SaveScan inserted the rows, but the in-memory titles do not carry
+		// the ids that the mapping needs. Read them back once instead of
+		// making SaveScan return a second list.
+		stored, err := w.app.deps.Store.Titles(ctx, disc.ID)
+		if err != nil {
+			w.app.log.Warn("could not read the stored titles", "disc", disc.ID, "error", err)
+		} else if len(stored) == len(titles) {
+			titles = stored
+			w.lookupMetadata(ctx, disc, info, ident, titles, cfg, logFile)
+		}
+	}
 	if !created {
 		// The disc content is already known. Its titles and their work are
 		// kept as they are; only the label and the last-seen time were
@@ -224,7 +246,10 @@ func (w *analyzer) scan(ctx context.Context) error {
 type discIdentity struct {
 	format domain.Format
 	label  string
-	hash   string
+	// discName is the authoring text from a Blu-ray's META/DL directory. It
+	// is empty for a DVD and for a Blu-ray that carries no metadata.
+	discName string
+	hash     string
 }
 
 // identify computes the disc identity from a mounted disc. A disc that is not
@@ -239,7 +264,7 @@ func identify(root string) (discIdentity, error) {
 		return discIdentity{}, fmt.Errorf("%s is not a video disc", root)
 	}
 
-	label, _, err := discid.Metadata(root, format)
+	label, discName, err := discid.Metadata(root, format)
 	if err != nil {
 		return discIdentity{}, err
 	}
@@ -248,7 +273,7 @@ func identify(root string) (discIdentity, error) {
 	if err != nil {
 		return discIdentity{}, err
 	}
-	return discIdentity{format: format, label: label, hash: hash}, nil
+	return discIdentity{format: format, label: label, discName: discName, hash: hash}, nil
 }
 
 // openAnalyzeLog creates the per-disc analysis log. A log that cannot be

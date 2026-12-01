@@ -42,6 +42,20 @@ type DiscMapping struct {
 	State  domain.DiscState
 	Reason domain.NeedsReason
 	Titles []TitleMapping
+	// MetadataSet makes the TMDB columns part of the write. A manual mapping
+	// leaves them alone, so a disc that was identified automatically keeps its
+	// TMDB ids when the operator corrects a title or a year. An automatic
+	// mapping sets it and stores the identity that the decision came from.
+	MetadataSet bool
+	TMDBID      int
+	ShowID      int64
+	TMDBJSON    string
+	// Show and Season are stored in the same transaction when they are set.
+	// A TMDB search suggestion lives in memory until the operator saves the
+	// mapping; this is where that suggestion becomes durable, together with
+	// the show reference on the disc row.
+	Show       *domain.Show
+	SeasonInfo *domain.Season
 }
 
 // SaveMapping stores a manual mapping in one transaction. Either the whole
@@ -128,6 +142,24 @@ func (db *DB) SaveMapping(ctx context.Context, discID string, m DiscMapping) err
 		}
 	}
 
+	if m.Show != nil {
+		if m.Kind != domain.KindTV {
+			return fmt.Errorf("store: save mapping of %s: only a television disc can have a show", discID)
+		}
+		if m.SeasonInfo == nil {
+			return fmt.Errorf("store: save mapping of %s: a show needs a season", discID)
+		}
+		showID, err := insertShow(ctx, tx, *m.Show)
+		if err != nil {
+			return fmt.Errorf("store: save mapping of %s: %w", discID, err)
+		}
+		if err := insertSeason(ctx, tx, showID, *m.SeasonInfo); err != nil {
+			return fmt.Errorf("store: save mapping of %s: %w", discID, err)
+		}
+		m.ShowID = showID
+		m.MetadataSet = true
+	}
+
 	timestamp := now()
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE discs SET
@@ -139,6 +171,16 @@ func (db *DB) SaveMapping(ctx context.Context, discID string, m DiscMapping) err
 		string(m.State), nullableString(string(m.Reason)), timestamp, discID,
 	); err != nil {
 		return fmt.Errorf("store: save mapping of %s: %w", discID, err)
+	}
+
+	if m.MetadataSet {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE discs SET tmdb_id = ?, show_id = ?, tmdb_json = ?
+			WHERE id = ?`,
+			nullableID(int64(m.TMDBID)), nullableID(m.ShowID), nullableString(m.TMDBJSON), discID,
+		); err != nil {
+			return fmt.Errorf("store: save mapping of %s: %w", discID, err)
+		}
 	}
 
 	for _, title := range m.Titles {

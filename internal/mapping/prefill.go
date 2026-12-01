@@ -27,9 +27,10 @@ import (
 // elimination for that title, because an empty map would look like a subset of
 // everything.
 //
-// Season numbering starts at one. A season that spans several discs repeats
-// the numbers until there is a metadata lookup, which is why the form shows
-// them rather than applying them silently.
+// Season numbering starts at one in this suggestion. The automatic mapping
+// continues the numbering from the episode list and the episodes already
+// assigned to the show and season, which is why the form shows the numbers
+// rather than applying them silently.
 func Prefill(disc domain.DiscInfo, kind domain.Kind, cfg config.Config) Decision {
 	decision := Decision{Kind: kind}
 	if kind == domain.KindTV {

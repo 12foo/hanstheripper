@@ -73,6 +73,13 @@ func (db *DB) PruneDoneDiscs(ctx context.Context, keep int) ([]string, error) {
 		}
 	}
 
+	// A pruned disc may have been the last one of its show. Removing the
+	// show and its seasons here keeps the metadata cache from growing with
+	// every show that ever passed through the history.
+	if err := pruneOrphanedMetadata(ctx, tx); err != nil {
+		return nil, fmt.Errorf("store: prune history: %w", err)
+	}
+
 	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf("store: prune history: %w", err)
 	}

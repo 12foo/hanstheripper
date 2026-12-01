@@ -16,7 +16,9 @@ The pipeline does these things:
 
 1. Receive a scan request from the udev hook, the interface, or startup.
 2. Mount the disc read-only, hash its navigation files, and read the MakeMKV title list.
-3. Ask the operator which title is the movie or which titles are episodes.
+3. Look up the disc on TMDB and apply the mapping when the metadata and the title durations
+   confirm it. Otherwise ask the operator which title is the movie or which titles are
+   episodes.
 4. Rip the produced titles with MakeMKV.
 5. Encode each ripped title with ffmpeg.
 6. Publish each encoded file into the library and remove the disc's staging directory.
@@ -45,7 +47,12 @@ Implemented:
   `device`.
 - The web interface, embedded into the binary and optionally served from disk.
 - Disc scanning, content hashing, MakeMKV info parsing, and analysis logs.
-- Manual movie and television mapping, including prefill suggestions.
+- TMDB metadata lookup, with automatic movie and episode assignment when the title durations
+  confirm the result.
+- A manual TMDB search in the review view for discs the automatic lookup leaves unresolved.
+  Selecting a result prefills the mapping; the operator still saves it.
+- Manual movie and television mapping, including prefill suggestions, for the discs that the
+  lookup leaves unresolved.
 - Language-based stream selection, written into MakeMKV's `settings.conf`.
 - The rip, encode, and publish stages, including retries and startup recovery.
 - History with the newest ten completed discs and a manual delete action.
@@ -54,8 +61,6 @@ Implemented:
 
 Not implemented:
 
-- TMDB lookup and automatic metadata or episode assignment. A TMDB client exists, but the
-  pipeline does not call it.
 - The split action for a single long play-all title.
 - Remapping a published disc.
 - Editing notes and manual ejection from the interface.
@@ -84,9 +89,9 @@ The split, remap, notes, eject, and simulate endpoints answer `501`.
 udev hook, manual scan, or startup scan
         |
         v
-   [analyze]  mount, hash, run MakeMKV info, record the disc and titles
+   [analyze]  mount, hash, run MakeMKV info, look up TMDB, map the titles
         |
-        +--> needs_info  (operator maps titles or fixes stream selection)
+        +--> needs_info  (operator maps the unresolved titles or fixes stream selection)
         |
         v
    [rip]      one MakeMKV process per produced title into staging
@@ -130,6 +135,8 @@ A scan does the following:
 5. Otherwise run `makemkvcon -r --minlength=0 info` and record the titles and streams.
 6. Insert a new disc as `needs_info` with reason `mapping`, or refresh the label, format, and
    last-seen time of an existing unfinished disc without touching its titles or work.
+7. For a new disc, look up its name on TMDB and apply the automatic mapping when the metadata
+   confirms it. A disc that is already known is not looked up again.
 
 There is no provisional identity fallback. A failed mount, an unreadable navigation file, or
 a failed MakeMKV info run is reported as a scan error in the drive status. No disc record is
@@ -148,9 +155,52 @@ the drive is dropped rather than queued, because the disc being ripped has alrea
 scanned and cannot change while it stays in the drive. A scan that is already running when a
 rip starts holds the drive, and the rip waits.
 
+## Metadata lookup
+
+A scan that creates a disc record also asks TMDB what the disc holds. The candidate names are
+the Blu-ray disc name from `BDMV/META/DL`, the name MakeMKV reports, and the mount label, in
+that order. A label that is generic (`DVDVOLUME`, `NEW`, a date, a bare number) is not
+searched: it would produce a confident-looking wrong match.
+
+A year in brackets, or one at the end of a label after a separator, is removed before the
+search and used to confirm the result. A four-digit number at the start of a title is left
+alone, because it is more often part of the title (`2001: A Space Odyssey`, `1917`). A season
+marker (`Season 2`, `Staffel 2`, `S2`) makes the disc a television disc. Without one a movie
+is tried first and a show second.
+
+The lookup reads the movie record, or the show record and one season. A show and its season
+are stored only when a mapping is written, together with the disc's show reference. Stored
+rows are reused by later discs of the same season, so one request serves the whole season, and
+the highest episode number already assigned continues the numbering. The disc row keeps the
+TMDB id and a short summary of the match in `tmdb_json`.
+
+A movie is mapped automatically only when the disc name carries a year that matches the TMDB
+result, the longest title is at least 1.3 times as long as the second longest, and its duration
+is within ten percent of the TMDB runtime. A television disc is mapped automatically only when
+every candidate title matches one episode runtime within three minutes or eight percent,
+whichever is larger, and no episode matches twice. The candidate set uses the same
+`min_title_seconds`, play-all, and duplicate rules as the manual prefill.
+
+When either condition fails, the disc stays in `needs_info` with the reason `mapping`, and the
+review form keeps the manual suggestion. A lookup failure is logged and never fails the scan:
+the disc was read successfully, and a metadata problem must not send the operator back to the
+drive. A mapping that resolves is stored like a manual one, including the check that no
+produced title would be ripped without audio.
+
+When the automatic lookup leaves a disc unresolved, the review view offers a TMDB search. The
+search returns movie and show hits. Selecting one turns it into a mapping suggestion from the
+disc's own titles: `POST /api/discs/{id}/mapping/lookup` fetches the metadata, matches it
+against the titles, and answers with a decision and any notes. It writes nothing. The selected
+result is kept in memory until the operator saves the mapping; the ordinary mapping endpoint
+then stores the mapping, and for a television disc the show and season as well. A selection
+that does not confirm every title returns the notes and a prefilled form rather than a saved
+mapping, so the operator corrects the episode numbers or the main feature in the same form. A
+changed kind or season drops the remembered result instead of storing metadata that no longer
+answers the decision.
+
 ## Manual mapping
 
-Mapping is manual because metadata lookup is not implemented. The review view asks whether
+The review view handles the discs that the metadata lookup did not resolve. It asks whether
 the disc holds a movie or a television season and turns the answer into title roles, episode
 numbers, and library paths.
 
@@ -241,8 +291,12 @@ timestamps. `out_path` is the final library path and is unique per disc. `publis
 where the file was published. `config_json` is reserved for split rows, which are not
 implemented.
 
-`shows` and `seasons` are reserved for the TMDB lookup and are not written today. `tmdb_json`
-and `notes` on the disc row are reserved as well.
+`shows` and `seasons` hold the TMDB metadata: one show row per TMDB show and one season row
+per `(show, season)` with the episode list. `tmdb_json` on the disc row keeps the match
+summary. `notes` is reserved. A show and its seasons are removed when the last disc that
+refers to them is deleted or pruned from the history. A row that never got a disc reference,
+for example after a crash between storing the show and the mapping, is removed by the same
+sweep.
 
 Important invariants:
 
@@ -608,6 +662,8 @@ GET    /api/discs/{id}
 GET    /api/discs/{id}/log
 GET    /api/discs/{id}/mapping
 PUT    /api/discs/{id}/mapping
+POST   /api/discs/{id}/mapping/lookup
+GET    /api/tmdb/search
 POST   /api/titles/{id}/retry
 POST   /api/discs/{id}/retry
 DELETE /api/discs/{id}
@@ -652,8 +708,13 @@ pipeline is exercised:
 
 - Fake drives, MakeMKV, encoder, prober, and metadata clients for pipeline tests.
 - A recorded robot-mode MakeMKV info fixture for parser tests.
+- The TMDB client against a local HTTP server, and a live test behind the `live` build tag
+  that is skipped unless `TMDB_API_KEY` is set.
 - Fixed expected output for naming and sanitization.
-- Mapping tests for movie and television suggestions, including segment-map edge cases.
+- Mapping tests for movie and television suggestions, including segment-map edge cases and
+  the confirmation rules for automatic mapping.
+- API tests that a TMDB search suggestion is returned without writing to the database, and
+  that saving the returned decision through the mapping endpoint is what stores it.
 - Pipeline tests for rip, encode, publish, retries, startup recovery, history pruning, and the
   completed-disc scan guard.
 
@@ -678,6 +739,9 @@ pipeline is exercised:
   directory would make the result ambiguous.
 - **The year is required in library paths.** Jellyfin uses it to distinguish remakes from
   originals.
+- **Automatic mapping needs a confirmation.** A metadata match is applied only when the title
+  durations confirm it. Otherwise the disc goes to review. A guess that silently publishes the
+  wrong file is worse than a disc that waits.
 - **Video formats are named presets.** The flags live in `presets.json`, so the encoder can
   reason about height and scaling and the configuration cannot describe an impossible format.
 - **Audio targets are declared.** Each file gets one track per target for each kept language,
@@ -704,13 +768,19 @@ pipeline is exercised:
 
 ## Known limitations
 
-- Mapping is manual. TMDB lookup, automatic movie matching, and automatic episode assignment
-  are not implemented.
+- A generic disc label yields no automatic metadata lookup. Those discs are resolved with
+  the manual TMDB search or mapped entirely by hand.
+- A movie needs a year in its disc name to be mapped automatically, because a title-only
+  search cannot tell a remake from the original. A disc without one is mapped manually.
+- Automatic episode assignment needs runtimes that differ enough to identify one episode. A
+  disc whose episode runtimes are too close is left for manual mapping.
+- A disc inserted out of order can still get the wrong episode numbers when the runtimes do
+  not identify the episodes. The operator corrects the form before applying it.
+- The manual TMDB search matches a selected result by the same duration rules as the automatic
+  lookup. A result that does not confirm the titles leaves the prefilled form for correction.
 - A disc with one long play-all title cannot be split. The split and remap actions are not
   implemented.
 - A movie split across two playlists or two physical discs is not stitched.
-- Season numbering is per disc. Discs inserted out of order need manual correction, and
-  nothing relates two discs of the same season until a metadata lookup exists.
 - Commentary tracks cannot be identified reliably. A commentary in a preferred language is
   kept.
 - Extras, trailers, and bonus material are never ripped.

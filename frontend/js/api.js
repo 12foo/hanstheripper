@@ -63,6 +63,17 @@ export const api = {
       return response.text();
     });
   },
+  // getDiscMapping returns the suggestions the review form starts from: a
+  // prefill for a movie and one for a television disc, plus the mapping that
+  // is already stored for the disc when there is one.
+  getDiscMapping(id) {
+    return request('GET', `/api/discs/${encodeURIComponent(id)}/mapping`);
+  },
+  // putDiscMapping sends the whole decision at once and answers with the
+  // updated disc, including any problem that keeps it in review.
+  putDiscMapping(id, decision) {
+    return request('PUT', `/api/discs/${encodeURIComponent(id)}/mapping`, decision);
+  },
   scanDisc() {
     return request('POST', '/api/discs/scan');
   },

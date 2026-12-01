@@ -269,6 +269,10 @@ type Title struct {
 	SizeBytes      int64
 	Role           Role
 	Episode        int
+	// EpisodeTitle is the name the operator entered for an episode. Without a
+	// metadata lookup there is nothing to fill it from, and without it the
+	// library path simply ends after the episode number.
+	EpisodeTitle string
 	// Trim is set only on split rows, which share the ripped file of their
 	// source title.
 	Trim *Trim

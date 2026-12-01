@@ -84,6 +84,7 @@ CREATE TABLE IF NOT EXISTS titles (
     size_bytes       INTEGER,
     role             TEXT NOT NULL,
     episode          INTEGER,
+    episode_title    TEXT,
     info_json        TEXT,
     config_json      TEXT,
     rip_state        TEXT NOT NULL,

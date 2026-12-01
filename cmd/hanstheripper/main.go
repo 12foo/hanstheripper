@@ -159,6 +159,11 @@ func runServe(args []string) error {
 		Bus:          event.New(),
 	})
 
+	// The signal context is created before the handler, because the event
+	// stream handler observes it to return when the process winds down.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
 	srv := &http.Server{
 		Addr: *addr,
 		Handler: api.New(api.Options{
@@ -166,12 +171,13 @@ func runServe(args []string) error {
 			Config:     cfgStore,
 			ConfigPath: *configPath,
 			Store:      db,
+			// The stream handler returns when this fires, which is what lets
+			// Shutdown finish instead of waiting for its deadline while a
+			// browser holds the event stream open.
+			Shutdown: ctx.Done(),
 		}),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
-
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 
 	var wg sync.WaitGroup
 	errCh := make(chan error, 2)

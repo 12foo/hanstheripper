@@ -8,6 +8,7 @@ import (
 	"os"
 	"time"
 
+	"hanstheripper/internal/config"
 	"hanstheripper/internal/domain"
 	"hanstheripper/internal/event"
 	"hanstheripper/internal/pipeline"
@@ -27,12 +28,20 @@ type discData struct {
 	Kind           string      `json:"kind,omitempty"`
 	Title          string      `json:"title,omitempty"`
 	Year           int         `json:"year,omitempty"`
+	Season         int         `json:"season,omitempty"`
+	SelectionRule  string      `json:"selection_rule,omitempty"`
 	LastSeenAt     string      `json:"last_seen_at,omitempty"`
 	AnalyzeError   string      `json:"analyze_error,omitempty"`
 	AnalyzeLogPath string      `json:"analyze_log_path,omitempty"`
 	Notes          string      `json:"notes,omitempty"`
 	CreatedAt      string      `json:"created_at,omitempty"`
 	Titles         []titleData `json:"titles"`
+	// Problems explains why a mapped disc cannot be ripped as it stands, for
+	// example a title that the language rule would rip without audio. It is
+	// derived from the stored stream list and the running configuration on
+	// every request, so it follows a configuration change instead of going
+	// stale in the database.
+	Problems []string `json:"problems,omitempty"`
 }
 
 type titleData struct {
@@ -44,6 +53,7 @@ type titleData struct {
 	SegmentMap     []string    `json:"segment_map,omitempty"`
 	Role           string      `json:"role"`
 	Episode        int         `json:"episode,omitempty"`
+	EpisodeTitle   string      `json:"episode_title,omitempty"`
 	RipState       string      `json:"rip_state"`
 	PubState       string      `json:"pub_state"`
 	OutPath        string      `json:"out_path,omitempty"`
@@ -60,6 +70,10 @@ type trackData struct {
 	Lossless bool   `json:"lossless,omitempty"`
 	Forced   bool   `json:"forced,omitempty"`
 	Default  bool   `json:"default,omitempty"`
+	// Kept says whether the selection rule keeps this track. It is derived
+	// from the stream list and the configuration, not stored, and it is what
+	// the operator sees instead of choosing streams.
+	Kept bool `json:"kept"`
 }
 
 // driveData is the state of the drive and of the scan the analyzer runs.
@@ -70,7 +84,7 @@ type driveData struct {
 	Scan         pipeline.ScanStatus `json:"scan"`
 }
 
-func discToData(disc domain.Disc, titles []domain.Title) discData {
+func discToData(disc domain.Disc, titles []domain.Title, cfg config.Config) discData {
 	data := discData{
 		ID:             disc.ID,
 		Format:         string(disc.Format),
@@ -80,6 +94,8 @@ func discToData(disc domain.Disc, titles []domain.Title) discData {
 		Kind:           string(disc.Kind),
 		Title:          disc.Title,
 		Year:           disc.Year,
+		Season:         disc.Season,
+		SelectionRule:  disc.SelectionRule,
 		LastSeenAt:     formatTime(disc.LastSeenAt),
 		AnalyzeError:   disc.AnalyzeError,
 		AnalyzeLogPath: disc.AnalyzeLogPath,
@@ -88,12 +104,17 @@ func discToData(disc domain.Disc, titles []domain.Title) discData {
 		Titles:         make([]titleData, 0, len(titles)),
 	}
 	for _, title := range titles {
-		data.Titles = append(data.Titles, titleToData(title))
+		data.Titles = append(data.Titles, titleToData(title, cfg))
+		if title.Role == domain.RoleMain || title.Role == domain.RoleEpisode {
+			if _, reason := keptStreams(title, cfg); reason != domain.ReasonNone {
+				data.Problems = append(data.Problems, audioProblem(title, cfg))
+			}
+		}
 	}
 	return data
 }
 
-func titleToData(title domain.Title) titleData {
+func titleToData(title domain.Title, cfg config.Config) titleData {
 	data := titleData{
 		ID:             title.ID,
 		SourceFileName: title.SourceFileName,
@@ -101,6 +122,7 @@ func titleToData(title domain.Title) titleData {
 		SizeBytes:      title.SizeBytes,
 		Role:           string(title.Role),
 		Episode:        title.Episode,
+		EpisodeTitle:   title.EpisodeTitle,
 		RipState:       string(title.Rip),
 		PubState:       string(title.Pub),
 		OutPath:        title.OutPath,
@@ -110,7 +132,8 @@ func titleToData(title domain.Title) titleData {
 	if title.Info != nil {
 		data.Chapters = title.Info.Chapters
 		data.SegmentMap = title.Info.SegmentMap
-		for _, track := range title.Info.Tracks {
+		kept, _ := keptStreams(title, cfg)
+		for i, track := range title.Info.Tracks {
 			data.Tracks = append(data.Tracks, trackData{
 				Kind:     string(track.Kind),
 				Codec:    track.Codec,
@@ -120,6 +143,7 @@ func titleToData(title domain.Title) titleData {
 				Lossless: track.Lossless,
 				Forced:   track.Forced,
 				Default:  track.Default,
+				Kept:     i < len(kept) && kept[i],
 			})
 		}
 	}
@@ -163,7 +187,7 @@ func (s *server) listDiscs(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
-		result = append(result, discToData(disc, titles))
+		result = append(result, s.discPayload(disc, titles))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"discs": result})
 }
@@ -191,7 +215,7 @@ func (s *server) getDisc(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
-	writeJSON(w, http.StatusOK, discToData(*disc, titles))
+	writeJSON(w, http.StatusOK, s.discPayload(*disc, titles))
 }
 
 // getDiscLog returns the raw analysis log of one disc as plain text.
@@ -299,6 +323,11 @@ func (s *server) streamEvents(w http.ResponseWriter, r *http.Request) {
 	for {
 		select {
 		case <-r.Context().Done():
+			return
+		case <-s.opts.Shutdown:
+			// The server is winding down. Returning here is what lets shutdown
+			// finish: it waits for running requests, and an event stream has no
+			// reason of its own to end.
 			return
 		case event, open := <-events:
 			if !open {

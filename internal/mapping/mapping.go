@@ -14,6 +14,7 @@ import (
 	"hanstheripper/internal/config"
 	"hanstheripper/internal/domain"
 	"hanstheripper/internal/ffmpeg"
+	"hanstheripper/internal/selection"
 	"hanstheripper/internal/stub"
 )
 
@@ -23,6 +24,8 @@ type Assignment struct {
 	Role           domain.Role
 	// Episode is zero unless Role is RoleEpisode.
 	Episode int
+	// EpisodeTitle is the optional episode name that reaches the path.
+	EpisodeTitle string
 	// OutPath is the final library path, computed before anything is ripped
 	// so that the interface can show it and the unique index can catch two
 	// titles mapped to the same file.
@@ -63,11 +66,30 @@ func TV(disc domain.DiscInfo, show domain.Show, season domain.Season, cfg config
 }
 
 // StreamSelection decides, per track of one title, whether the MakeMKV
-// selection rule keeps it. It returns a reason when the selection would
-// produce a result that needs a human decision, for example when no audio
-// track would survive.
+// selection rule keeps it.
+//
+// The rule is generated from the configuration, so the operator never chooses
+// streams: a language the disc does not carry is simply not selected, and the
+// rip proceeds with what the disc has. A title whose rule keeps no audio track
+// at all is the one case that cannot proceed, because every encoded file must
+// carry audio; it returns ReasonStreamSelection so the disc waits in review
+// while the operator corrects the language list.
 func StreamSelection(tracks []domain.Track, cfg config.Config) (kept []bool, reason domain.NeedsReason, err error) {
-	return nil, domain.ReasonNone, fmt.Errorf("mapping: resolve stream selection: %w", stub.ErrNotImplemented)
+	rule := selection.New(cfg.AudioLangs, cfg.SubtitleLangs)
+
+	kept = make([]bool, len(tracks))
+	audio := 0
+	for i, track := range tracks {
+		kept[i] = rule.Keeps(track)
+		if kept[i] && track.Kind == domain.TrackAudio {
+			audio++
+		}
+	}
+
+	if audio == 0 {
+		return kept, domain.ReasonStreamSelection, nil
+	}
+	return kept, domain.ReasonNone, nil
 }
 
 // Audio builds the audio tracks of one encode. For each kept language and

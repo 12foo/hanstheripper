@@ -8,7 +8,8 @@ import m from './mithril.js';
 import { init as initI18n, t } from './i18n.js';
 import { Card, EmptyState, Layout } from './ui_components.js';
 import { ConfigEditor } from './config_editor.js';
-import { Dashboard, Review } from './discs.js';
+import { Dashboard } from './discs.js';
+import { Review } from './review.js';
 
 function placeholder(titleKey, descriptionKey) {
   return {

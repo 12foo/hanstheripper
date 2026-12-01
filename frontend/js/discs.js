@@ -1,15 +1,12 @@
-// The dashboard and the review list.
+// The dashboard.
 //
-// Both views show the same thing from two angles: the dashboard shows what is
-// in the drive and what a scan recorded, the review list shows the discs that
-// need a decision. They share one copy of the loaded state and one
-// subscription to the event stream, so a scan updates both without a second
-// fetch per view.
+// It shows the drive, the last scan, and every recorded disc with its titles.
+// The review list is a separate view with its own state, because it is an
+// editor rather than a report; both follow the event stream, so a scan or a
+// mapping shows up in the other view without a reload.
 //
-// Analysis does not exist yet. A scan records the disc and its titles with the
-// role "unknown" and the disc state "needs_info"; the review list therefore
-// shows every scanned disc until the mapping stage can decide about its
-// titles.
+// A scan records the disc and its titles with the role "unknown" and the disc
+// state "needs_info". The review list turns that into a decision.
 
 import m from './mithril.js';
 import { api } from './api.js';
@@ -174,38 +171,4 @@ export const Dashboard = {
         m(Section, { title: t('discs.title'), description: t('discs.description') }, discList(state.discs)),
       ]),
     ]),
-};
-
-export const Review = {
-  oninit: () => {
-    watch();
-    refresh();
-  },
-  view: () => {
-    const waiting = state.discs.filter((disc) => disc.state === 'needs_info');
-
-    return m(Layout, { title: t('nav.review'), subtitle: t('page.review.description') }, [
-      m(
-        Section,
-        { title: t('review.title'), description: t('review.description') },
-        [
-          waiting.length === 0
-            ? m(Card, {}, m(EmptyState, { title: t('review.empty.title'), description: t('review.empty.description') }))
-            : m(
-                'div',
-                { class: 'stack' },
-                waiting.map((disc) =>
-                  m(DiscCard, { key: disc.id, disc }, [
-                    m(
-                      Banner,
-                      { kind: 'info', title: t(`reason.${disc.state_reason || 'mapping'}`) },
-                      t('review.mappingPending'),
-                    ),
-                  ]),
-                ),
-              ),
-        ],
-      ),
-    ]);
-  },
 };

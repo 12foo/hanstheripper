@@ -717,6 +717,16 @@ p {
   color: var(--danger);
 }
 
+/* A stream the selection rule drops. It stays visible, so that the operator
+ * can see the disc carries a language this configuration will not rip. */
+.badge--muted {
+  border-style: dashed;
+  background: transparent;
+  color: var(--muted);
+  text-decoration: line-through;
+  text-decoration-thickness: 1px;
+}
+
 .format-check {
   display: flex;
   align-items: flex-start;
@@ -972,6 +982,56 @@ p {
 .table__mono {
   font-family: var(--mono);
   white-space: nowrap;
+}
+
+.table__note {
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* --- mapping ------------------------------------------------------------- */
+
+.disc__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.mapping {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+
+.mapping__fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 14px;
+}
+
+.mapping__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.table--mapping td {
+  vertical-align: middle;
+}
+
+.mapping__episode {
+  display: flex;
+  gap: 8px;
+}
+
+.mapping__episode .input:first-child {
+  width: 9ch;
+  flex: 0 0 auto;
 }
 
 .chips {

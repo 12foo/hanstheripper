@@ -124,9 +124,9 @@ export const EmptyState = {
 
 export const Badge = {
   view: ({ attrs, children }) => {
-    const { kind = 'neutral' } = attrs;
+    const { kind = 'neutral', title } = attrs;
 
-    return m('span', { class: c('badge', `badge--${kind}`) }, children);
+    return m('span', { class: c('badge', `badge--${kind}`), title }, children);
   },
 };
 
@@ -455,9 +455,42 @@ function trackLabel(track) {
   return parts.filter(Boolean).join(' ');
 }
 
+// TrackChips lists the streams of one title. A stream that the selection rule
+// drops is shown muted instead of hidden: the operator should be able to see
+// that the disc carries a French track and that this configuration will not
+// rip it, without having to read the analysis log.
+export const TrackChips = {
+  view: ({ attrs }) => {
+    const tracks = attrs.tracks || [];
+    if (tracks.length === 0) return m('span', { class: 'muted' }, t('tracks.none'));
+
+    return m(
+      'div',
+      { class: 'chips' },
+      tracks.map((track, index) =>
+        m(
+          Badge,
+          {
+            key: index,
+            kind: track.kept ? 'neutral' : 'muted',
+            title: track.kept ? undefined : t('tracks.dropped'),
+          },
+          [track.kind, trackLabel(track)].filter(Boolean).join(' '),
+        ),
+      ),
+    );
+  },
+};
+
 // TitleTable lists the titles of one disc: what a scan found, and what the
 // pipeline has decided about each one. Every column is a fact the server
 // reported; nothing is inferred here.
+//
+// A produced title shows the episode name when the operator gave one. The
+// library path is not shown: it is long, it repeats the disc's own name, and
+// the operator reads this table to check which title is which, not to find a
+// file. The path is in the cell's title attribute for the case where it is
+// needed.
 export const TitleTable = {
   view: ({ attrs }) => {
     const titles = attrs.titles || [];
@@ -485,34 +518,21 @@ export const TitleTable = {
               'tr',
               { key: title.id },
               [
-                m('td', { class: 'table__mono' }, title.source_file_name),
+                m(
+                  'td',
+                  { class: 'table__mono', title: title.out_path || undefined },
+                  [
+                    m('div', {}, title.source_file_name),
+                    title.episode_title
+                      ? m('div', { class: 'table__note' }, title.episode_title)
+                      : null,
+                  ],
+                ),
                 m('td', { class: 'table__number' }, formatDuration(title.duration_ms)),
                 m('td', { class: 'table__number' }, formatSize(title.size_bytes)),
                 m('td', { class: 'table__number' }, String(title.chapters || 0)),
-                m(
-                  'td',
-                  {},
-                  m(
-                    'div',
-                    { class: 'chips' },
-                    (title.tracks || []).map((track, index) =>
-                      m(
-                        Badge,
-                        { key: index },
-                        [track.kind, trackLabel(track)].filter(Boolean).join(' '),
-                      ),
-                    ),
-                  ),
-                ),
-                m(
-                  'td',
-                  {},
-                  m(
-                    Badge,
-                    { kind: title.role === 'unknown' ? 'warning' : 'neutral' },
-                    t(`role.${title.role}`),
-                  ),
-                ),
+                m('td', {}, m(TrackChips, { tracks: title.tracks })),
+                m('td', {}, m(Badge, { kind: title.role === 'unknown' ? 'warning' : 'neutral' }, roleText(title))),
               ],
             ),
           ),
@@ -522,8 +542,18 @@ export const TitleTable = {
   },
 };
 
+// roleText names what a title is used for. An episode carries its number,
+// because "Episode" alone does not say which one.
+function roleText(title) {
+  if (title.role === 'episode' && title.episode) {
+    return `${t('role.episode')} ${title.episode}`;
+  }
+  return t(`role.${title.role}`);
+}
+
 // DiscCard is one disc with its titles. It is used by the dashboard and by
-// the review list, so it takes no actions of its own.
+// the review list, so it takes no actions of its own. hideTitles lets the
+// review list show its mapping form in place of the read-only title list.
 export const DiscCard = {
   view: ({ attrs, children }) => {
     const disc = attrs.disc;
@@ -531,9 +561,13 @@ export const DiscCard = {
     return m(Card, { class: 'disc' }, [
       m('header', { class: 'disc__head' }, [
         m('div', { class: 'disc__identity' }, [
-          m('h3', { class: 'disc__label' }, disc.label || t('disc.unnamed')),
+          m('h3', { class: 'disc__label' }, discHeading(disc)),
           m('p', { class: 'disc__meta' }, [
             t(`format.${disc.format}`),
+            // The volume label is what a disc is called before it has been
+            // mapped. Afterwards the work names the card and the label moves
+            // here, where it still identifies the pressing.
+            disc.title && disc.label ? ` · ${disc.label}` : '',
             ' · ',
             m('span', { class: 'disc__id', title: disc.id }, disc.id.slice(0, 12)),
           ]),
@@ -546,10 +580,23 @@ export const DiscCard = {
         ]),
       ]),
       children || null,
-      m(TitleTable, { titles: disc.titles }),
+      attrs.hideTitles ? null : m(TitleTable, { titles: disc.titles }),
     ]);
   },
 };
+
+// discHeading is what a disc is called on screen. For a mapped disc that is
+// the work it holds, because the volume label belongs to the pressing rather
+// than to the film; an unmapped disc falls back to its label.
+function discHeading(disc) {
+  if (!disc.title) return disc.label || t('disc.unnamed');
+
+  const name = disc.year ? `${disc.title} (${disc.year})` : disc.title;
+  if (disc.kind !== 'tv') return name;
+
+  const season = String(disc.season ?? 0).padStart(2, '0');
+  return `${name} · ${t('disc.season', { season })}`;
+}
 
 // --- layout --------------------------------------------------------------
 

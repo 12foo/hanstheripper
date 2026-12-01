@@ -14,6 +14,7 @@ import (
 
 	"hanstheripper/internal/domain"
 	"hanstheripper/internal/execx"
+	"hanstheripper/internal/selection"
 	"hanstheripper/internal/stub"
 	"hanstheripper/internal/tool"
 )
@@ -175,8 +176,15 @@ func (d *driver) Rip(ctx context.Context, req RipRequest) (RipResult, error) {
 
 // SelectionRule builds the app_DefaultSelectionString value that is written
 // into settings.conf. It always keeps untagged tracks and forced subtitles.
+//
+// The decision what the rule keeps lives in the selection package, together
+// with the per-track answer the interface shows, so that the string and the
+// answer cannot drift apart.
 func SelectionRule(audioLangs, subtitleLangs []string) (string, error) {
-	return "", fmt.Errorf("makemkv: build selection rule: %w", stub.ErrNotImplemented)
+	if len(audioLangs) == 0 {
+		return "", fmt.Errorf("makemkv: build selection rule: no audio languages are configured")
+	}
+	return selection.New(audioLangs, subtitleLangs).String(), nil
 }
 
 // WriteSettings writes settings.conf into opts.Home with the given selection

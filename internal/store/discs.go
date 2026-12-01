@@ -212,9 +212,9 @@ const discColumns = `id, format, label, state, state_reason, kind, title, year,
 	analyze_error, analyze_log_path, notes, created_at, updated_at`
 
 const titleColumns = `id, disc_id, source_file_name, duration_ms, size_bytes,
-	role, episode, info_json, config_json, rip_state, rip_attempt, rip_error,
-	rip_log_path, rip_path, streams_json, pub_state, pub_attempt, pub_error,
-	pub_log_path, out_path, published_path, created_at, updated_at`
+	role, episode, episode_title, info_json, config_json, rip_state, rip_attempt,
+	rip_error, rip_log_path, rip_path, streams_json, pub_state, pub_attempt,
+	pub_error, pub_log_path, out_path, published_path, created_at, updated_at`
 
 // scanner is the part of *sql.Row and *sql.Rows that the scan helpers use.
 type scanner interface {
@@ -266,6 +266,7 @@ func scanTitle(rows scanner) (domain.Title, error) {
 		title                                    domain.Title
 		durationMS, sizeBytes                    int64
 		episode                                  sql.NullInt64
+		episodeTitle                             sql.NullString
 		infoJSON, trimJSON, streamsJSON          sql.NullString
 		ripState, pubState, role                 string
 		ripError, ripLogPath, ripPath            sql.NullString
@@ -275,7 +276,7 @@ func scanTitle(rows scanner) (domain.Title, error) {
 
 	err := rows.Scan(
 		&title.ID, &title.DiscID, &title.SourceFileName, &durationMS, &sizeBytes,
-		&role, &episode, &infoJSON, &trimJSON, &ripState, &title.RipAttempt,
+		&role, &episode, &episodeTitle, &infoJSON, &trimJSON, &ripState, &title.RipAttempt,
 		&ripError, &ripLogPath, &ripPath, &streamsJSON, &pubState,
 		&title.PubAttempt, &pubError, &pubLogPath, &outPath, &published,
 		&createdAt, &updatedAt,
@@ -288,6 +289,7 @@ func scanTitle(rows scanner) (domain.Title, error) {
 	title.SizeBytes = sizeBytes
 	title.Role = domain.Role(role)
 	title.Episode = int(episode.Int64)
+	title.EpisodeTitle = episodeTitle.String
 	title.Rip = domain.RipState(ripState)
 	title.Pub = domain.PubState(pubState)
 	title.RipError = ripError.String

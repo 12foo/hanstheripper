@@ -43,19 +43,27 @@ The following are explicitly out of scope:
 
 ## Implementation status
 
-The server starts, reads and writes its configuration, serves the interface, and scans a
-disc. A scan mounts the disc read-only, computes the identity hash from the navigation
-files, runs `makemkvcon -r --minlength=0 info`, and writes the disc and its titles to the
-database. Nothing decides yet which title is the main feature or which episode it is, so a
-scanned disc is stored as `needs_info` with the reason `mapping` and every title has the role
-`unknown`. The scan is triggered at startup and by the scan endpoint.
+The server starts, reads and writes its configuration, serves the interface, scans a disc,
+and maps it by hand. A scan mounts the disc read-only, computes the identity hash from the
+navigation files, runs `makemkvcon -r --minlength=0 info`, and writes the disc and its titles
+to the database. Nothing looks the disc up in a metadata service: the operator says what the
+disc holds, either a movie with one main feature, or a series with a season and one episode
+per title. That decision is stored with a library path for every produced title, and the disc
+becomes `ready`.
+
+The stream decision is part of the mapping. The rule is generated from the configured
+languages, the interface shows per track whether the rule keeps it, and a disc whose produced
+titles would be ripped without audio stays in `needs_info` with the reason `stream_selection`.
+No screen asks the operator to choose streams.
 
 The interface shows the drive, the last scan, and every recorded disc with its titles,
-durations, chapter counts, and streams. It follows the server through the event stream.
+durations, chapter counts, streams, and the decision that was made about them. It follows the
+server through the event stream.
 
-The metadata lookup, the mapping rules, the stream selection, the rip, encode, and publish
-stages, the split and remap actions, and the udev hook are not implemented. Their workers
-claim nothing, their endpoints answer 501, and a scanned disc stays in `needs_info`.
+The metadata lookup, the rip, encode, and publish stages, the split, remap, eject, and delete
+actions, and the notes field are not implemented. Their workers claim nothing and their
+endpoints answer 501. The hook endpoint and the `hook` command exist; the udev rule that calls
+them is not part of the repository.
 
 ## Terminology
 
@@ -142,6 +150,10 @@ order:
 5. Resolve the stream selection and check that it produces a usable result.
 6. Set the disc state to `ready` if everything resolved, otherwise to `needs_info`.
 
+Steps 3 to 6 are not implemented as written. A scan performs steps 1 and 2 and stops. Step 4
+is what the operator does in the review form, step 5 is checked when the mapping is applied,
+and step 6 follows from that check.
+
 MakeMKV's own default title selection is never used. The system passes `--minlength=0` and
 decides on its own which titles to rip. MakeMKV's defaults sometimes select a play-all
 playlist on television discs, and its title indices are not stable across versions or
@@ -171,6 +183,43 @@ There is a manual refresh action per disc that repeats the lookup and replaces t
 data.
 
 ## Choosing the main feature and episodes
+
+### Manual mapping
+
+The metadata lookup is not implemented, so mapping is manual. The review view asks what the
+disc holds and turns the answer into the rows the rest of the pipeline reads.
+
+The first question is the kind. A movie disc needs a title, a year, and exactly one main
+feature; every other title on it is ignored. A television disc needs a series name, a year, a
+season, and at least one title with an episode number; a title with no episode number is
+ignored. An episode may carry a title, which is optional and reaches the library path. With
+no metadata there is nothing to fill it from.
+
+The year is required for both kinds, and the paths always carry it. Jellyfin uses the year to
+tell a remake from the original, and a template that sometimes emits a year would place the
+same work in two directories depending on what the operator typed. For a series the year is
+the year the show started, not the year the episode aired.
+
+The form is prefilled, and the operator corrects what the suggestion got wrong:
+
+- Movie: the longest title is suggested as the main feature, everything else as ignored.
+  Ties go to the first title in source file name order, so two scans of one disc suggest the
+  same thing.
+- Television: titles shorter than `min_title_seconds` are suggested as ignored. Of the rest,
+  a play-all (a title whose segment set is a strict superset of another title's segment set)
+  and a duplicate (a title whose segment set equals one that was already kept) are ignored,
+  and the remaining titles are numbered from one in source file name order.
+
+Those two segment rules are applied to the candidates only, and only when the report carries
+segment maps. A title whose report has no segment map takes part in no comparison, because an
+empty set would look like a subset of everything.
+
+Applying the mapping sends the whole decision at once and stores it in one transaction: the
+disc fields, the role, episode number, episode title, and library path of every title, and
+the disc state. A decision for some titles and not others would leave a disc that looks
+resolved while a title is still undecided, so an incomplete decision is rejected instead of
+stored. It is rejected while any title has left the pending state as well, because a rip that
+has already happened cannot be redirected to a different library path.
 
 ### Identifying the work
 
@@ -265,26 +314,37 @@ forced subtitles:
 
 ```
 +sel:all,
-+sel:audio&(eng|ger),-sel:audio&!(eng|ger)&!(nolang),
+-sel:audio&!(eng|ger)&!(nolang),
 +sel:audio&(nolang),
-+sel:sub:all&(forced),
-+sel:sub&(eng|ger),-sel:sub&!(eng|ger)&!(nolang)
+-sel:sub&!(forced)&!(eng|ger)&!(nolang),
++sel:sub&(forced),
++sel:sub&(nolang)
 ```
+
+The clauses select everything first and then remove what the policy does not want, with the
+protection clauses last, because MakeMKV applies the clauses in order and the last clause that
+matches a track decides it. An earlier draft protected untagged tracks and forced subtitles
+before the removal clause, which under that rule order would have dropped a forced subtitle in
+a language the configuration does not list. Written this way, a wrong assumption about the
+order keeps too much rather than too little, which the pipeline tolerates.
 
 Language codes are normalized before the rule is written, because discs use both `ger` and
 `deu`, both `fre` and `fra`, and similar variants.
 
-After the `info` run, the system reads the per-stream data and records which streams will be
-kept. That set is shown in the interface before ripping, because once the working files are
-deleted the decision cannot be undone without inserting the disc again.
+The rule keeps what it can and the rip proceeds with what the disc has. A language the disc
+does not carry is simply not selected; the disc is not sent back to the operator for a stream
+decision it cannot make. The one case that stops the mapping is a title whose rule keeps no
+audio track at all, because every encoded file must carry audio. Such a disc goes to
+`needs_info` with the reason `stream_selection`, and the message names the languages the disc
+carries and the languages the configuration asks for. The operator adds a language to
+`audio_langs` and applies the mapping again; nothing was ripped, so the disc does not have to
+be reinserted, and every later disc gets the corrected rule.
 
-A disc goes to `needs_info` with the reason `stream_selection` if the rule would keep no
-audio track, or if it keeps no track in a preferred language while the disc has several
-languages. Otherwise selection proceeds without asking.
-
-A per-disc option `rip_all_streams` overrides the rule with `+sel:all` for that disc only.
-This is the escape hatch for discs where the selection looks wrong and the operator would
-rather decide later.
+The kept set is not stored. The API computes, per track, whether the rule keeps it, from the
+stored MakeMKV report and the configuration in force, every time a disc is read. That is what
+the interface shows before ripping, and it stays correct when the language list changes. It
+also means the rip stage must check the rule again for the disc it is about to rip, rather
+than trusting what was stored.
 
 The rule prunes by language only, never by channel layout or codec. The audio target
 resolution in the encode stage needs several source tracks to work with, for example a
@@ -295,6 +355,10 @@ Discs often carry a lossy 5.1 compatibility track next to the lossless 5.1 track
 language pruning, and the encode stage ignores the lossy one, so some staging space is paid
 for a track that is never used. Removing it would need codec-aware selection in the MakeMKV
 rule. That is not implemented.
+
+The configuration option `rip_all_streams` overrides the rule with `+sel:all` for every disc.
+There is no per-disc option: it existed to let the operator widen the selection for one disc
+while reviewing that disc's streams, and the operator no longer reviews streams.
 
 ### Rejected alternative
 
@@ -361,6 +425,7 @@ CREATE TABLE titles (
     size_bytes     INTEGER,
     role           TEXT NOT NULL,       -- main | episode | ignore | unknown
     episode        INTEGER,
+    episode_title  TEXT,                -- optional, entered by the operator
     info_json      TEXT,                -- MakeMKV report: chapters, segments, streams
     config_json    TEXT,                -- only used by split rows: source title and trim range
 
@@ -399,6 +464,15 @@ Notes on the schema:
   The MakeMKV title index inside it is only ever valid for the run that produced it.
 - There is no separate artifact record. A title with `role = 'ignore'` is a title that can be
   ripped but is never published; a title with any other role is an artifact.
+- `episode_title` holds what the operator typed in the review form. Nothing looks it up, and
+  it is empty unless they filled it in, in which case the file name ends after the episode
+  number.
+- `shows` and `seasons` are only written by a metadata lookup, which does not exist yet. Until
+  then a manually mapped television disc carries the series name, the year, and the season on
+  its own row. The consequence is that the discs of one season do not know about each other,
+  which is why the episode numbers of a hand-mapped season are corrected by hand.
+- There is no per-disc stream override column. The rule comes from the configuration for every
+  disc, and the absence of a column is what keeps it that way.
 
 ## State machines
 
@@ -688,8 +762,15 @@ Output paths follow Jellyfin conventions and are built from the configured libra
 - Episode: `<tv_root>/<Show> (<Year>)/Season <NN>/<Show> - S<NN>E<NN> - <Episode Title>.mkv`
 
 All names pass through a single sanitizing function that removes characters that are illegal
-on SMB shares, strips trailing dots and spaces, and enforces a length limit. The function has
-tests with fixed expected output.
+on SMB shares, collapses whitespace, strips leading and trailing dots and spaces, and enforces
+a length limit. Leading dots are stripped as well because a name that starts with one is a
+hidden file on Unix and is skipped by the scanner, and a film title may legitimately start
+with an ellipsis. A name that sanitizes to nothing becomes a fixed placeholder instead of an
+error. The function has tests with fixed expected output.
+
+A path component is limited to 120 runes, and a file name built from several parts to 200
+bytes, so that a long show name and a long episode title cannot exceed what a filesystem or
+an SMB share accepts.
 
 Publishing one file works like this:
 
@@ -847,9 +928,10 @@ POST   /api/hook/disc-inserted
 POST   /api/discs/scan
 GET    /api/discs?state=            list, with derived progress summary
 GET    /api/discs/{id}              disc detail with titles
-PATCH  /api/discs/{id}              notes, kind, show, season
+GET    /api/discs/{id}/mapping      suggested mapping for the review form
+PUT    /api/discs/{id}/mapping      apply the whole mapping of one disc
 GET    /api/discs/{id}/log          analysis log
-PATCH  /api/titles/{id}             role, episode
+PATCH  /api/discs/{id}              notes
 POST   /api/titles/{id}/split       create split rows
 POST   /api/titles/{id}/retry
 POST   /api/discs/{id}/remap
@@ -863,15 +945,27 @@ The frontend is a Mithril application with four views:
 
 - **Dashboard**: drive state, the current disc, per-title rows for that disc with rip and
   encode progress, staging disk free space.
-- **Review**: discs in `needs_info` with the reason, the prefilled mapping, the resolved
-  stream selection, and the actions to resolve them.
+- **Review**: discs in `needs_info` with the reason, the prefilled mapping, the streams the
+  configuration selects, and the form that applies the mapping.
 - **History**: finished discs, with a detail view that allows remapping, retrying, and
   deleting.
 - **Configuration**: the editor for the TOML file. It shows whether a restart is required
   and lists the validation problems from the server instead of accepting a file that would
   not start.
 
+Roles and episode numbers are only set through `PUT /api/discs/{id}/mapping`, never one
+field at a time. A mapping that is written incrementally would leave the disc with a library
+path for one title and no decision for another, and it would make a form that was sent twice
+behave differently from a form that was sent once.
+
 Progress arrives over the event stream and is throttled to one update per second.
+
+Shutting down has to cancel the event streams explicitly. `http.Server.Shutdown` stops
+accepting connections and waits for the requests that are still running, but it does not
+cancel their contexts, and a stream has no reason of its own to end. The handler therefore
+watches a shutdown signal from the process and returns when it fires; without that, every
+browser with the interface open keeps the server from stopping until the shutdown deadline
+and turns a clean stop into an error.
 
 ## Testing
 
@@ -974,6 +1068,31 @@ Recorded so that a later reader does not reopen a question whose reasoning is al
 - **The frontend has no build step.** Rejected: a bundler that generates an asset directory.
   The files are plain ES modules and one stylesheet, embedded with `go:embed`, so a change
   is a file edit and the binary stays self-contained.
+- **Mapping is manual until the metadata lookup exists.** Rejected: writing the TMDB client
+  first and leaving the disc unusable until it works. The pipeline needs a decided role and a
+  library path for every produced title, and an operator who knows what the disc holds can
+  supply both. The automatic rules stay as the shape the metadata lookup will feed.
+- **The mapping is stored as one decision.** Rejected: `PATCH` endpoints that set one title's
+  role at a time. A disc is either mapped or it is not, and only a whole decision can be
+  checked for an incomplete form, two main features, or two titles mapped to one file before
+  anything is written.
+- **The kept stream set is derived, never stored.** Rejected: recording per-track kept flags
+  or the resolved selection rule per title. The rule is a pure function of the stored stream
+  list and the configuration, so a stored copy would be a second answer that goes stale the
+  moment a language is added.
+- **Only a title with no selectable audio stops the mapping.** Rejected: the earlier rule that
+  also asked the operator when no preferred-language track was found on a multi-language disc.
+  That question had to be answered per disc, which is exactly what "the configuration decides"
+  must not do. The rule now keeps what it can and the disc proceeds with the languages it has.
+- **The selection rule removes before it protects.** Rejected: the earlier order that
+  protected untagged tracks and forced subtitles before the removal clause. MakeMKV applies
+  the clauses in order, and the last match wins, so a protection written before a removal is
+  undone by it. The clauses are ordered so that a wrong assumption about the order keeps too
+  much rather than too little.
+- **The year is required and always part of the path.** Rejected: a path without a year when
+  the operator leaves the box empty. Jellyfin tolerates it and then matches on the name alone,
+  which is how a remake and the original become one entry, and a template with two forms would
+  rename files that are already in the library once the rule changed.
 
 ## Known limitations
 
@@ -989,6 +1108,12 @@ Recorded so that a later reader does not reopen a question whose reasoning is al
   happens, content file sizes are the component to add.
 - Inserting the discs of a season out of order produces wrong episode numbers. The remap
   action fixes the names without re-encoding.
+- The discs of a season are also numbered independently while the mapping is manual: each disc
+  starts at episode one and the operator corrects the numbers. Nothing relates one disc of a
+  season to another until a metadata lookup creates a show record.
+- A title with no audio track at all cannot be produced, because every encoded file carries
+  audio. Such a disc stays in review, and the message says that the title has no audio; there
+  is no setting that would produce a silent file.
 - Only one drive is supported.
 - Hardware-accelerated encoding is not implemented. The `[encode.hardware]` table exists so
   that the file format does not have to change when it is; until then, enabling it is an

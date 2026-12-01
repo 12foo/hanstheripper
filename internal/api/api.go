@@ -25,6 +25,13 @@ type Options struct {
 	ConfigPath string
 	// Store is the database the disc endpoints read.
 	Store *store.DB
+	// Shutdown is closed when the process is winding down. Handlers that hold
+	// a connection open for as long as the client keeps it, such as the event
+	// stream, return when it fires. http.Server.Shutdown does not cancel the
+	// context of a request that is already running, so without this signal an
+	// open stream makes the shutdown wait for its deadline. A nil channel
+	// never fires, which is what the tests use.
+	Shutdown <-chan struct{}
 }
 
 type server struct {
@@ -47,6 +54,8 @@ func New(opts Options) http.Handler {
 	mux.HandleFunc("GET /api/discs", s.listDiscs)
 	mux.HandleFunc("GET /api/discs/{id}", s.getDisc)
 	mux.HandleFunc("GET /api/discs/{id}/log", s.getDiscLog)
+	mux.HandleFunc("GET /api/discs/{id}/mapping", s.getDiscMapping)
+	mux.HandleFunc("PUT /api/discs/{id}/mapping", s.putDiscMapping)
 	mux.HandleFunc("POST /api/discs/scan", s.scanDisc)
 	mux.HandleFunc("POST /api/hook/disc-inserted", s.scanDisc)
 	mux.HandleFunc("GET /api/drive", s.getDrive)

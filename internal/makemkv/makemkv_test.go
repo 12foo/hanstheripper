@@ -110,3 +110,20 @@ func TestDriverReportsVersion(t *testing.T) {
 		t.Fatalf("Version = %q, want %q", version, "MakeMKV v1.2.3 linux(x64-release)")
 	}
 }
+
+func TestSelectionRule(t *testing.T) {
+	got, err := SelectionRule([]string{"deu", "eng"}, []string{"ger"})
+	if err != nil {
+		t.Fatalf("SelectionRule: %v", err)
+	}
+	want := "+sel:all," +
+		"-sel:audio&!(ger|eng)&!(nolang),+sel:audio&(nolang)," +
+		"-sel:sub&!(forced)&!(ger)&!(nolang),+sel:sub&(forced),+sel:sub&(nolang)"
+	if got != want {
+		t.Errorf("SelectionRule = %q, want %q", got, want)
+	}
+
+	if _, err := SelectionRule(nil, []string{"eng"}); err == nil {
+		t.Error("SelectionRule accepted an empty audio language list")
+	}
+}

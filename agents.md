@@ -83,13 +83,19 @@ The Go service and the frontend exist and run. The configuration file, its reade
 its validation, and the configuration editor work. The database schema is applied at startup
 (SQLite through the pure-Go driver) and holds discs and titles.
 
-A disc can be scanned: the analyzer mounts it read-only with udisks, computes the identity
-hash from the navigation files, runs `makemkvcon -r --minlength=0 info`, and records the disc
-and its titles. Nothing analyses what was found yet. A scanned disc is stored as `needs_info`
-with the reason `mapping`, every title has the role `unknown`, and the interface shows the
-disc, its titles, and their streams on the dashboard and in the review list. The scan runs at
-startup and on demand, and the interface follows it over the event stream.
+A disc can be scanned and mapped. A scan mounts the disc read-only with udisks, computes the
+identity hash from the navigation files, runs `makemkvcon -r --minlength=0 info`, and records
+the disc and its titles. The review view then asks the operator what the disc holds: a movie
+with one main feature, or a series with a season and one episode per title, prefilled from the
+title lengths and segment maps. Applying the mapping stores the roles, the episode numbers,
+the optional episode titles, and a library path for every produced title, and moves the disc
+to `ready`.
 
-The metadata lookup, the mapping rules, the stream selection, and the rip, encode, and
-publish stages are not written yet. Their workers claim nothing and return, and their
+Stream selection is generated from the configured languages. The interface shows per track
+whether the rule keeps it, and a disc whose produced titles would be ripped without audio
+stays in review with the reason `stream_selection` until the language list covers it. No
+screen asks the operator to choose streams.
+
+The metadata lookup, the rip, encode, and publish stages, the split, remap, eject, and delete
+actions, and the notes field are not written yet. Their workers claim nothing and their
 endpoints answer 501.

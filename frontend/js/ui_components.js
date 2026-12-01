@@ -9,8 +9,8 @@
 // and components are written in terms of each other (Section uses Card,
 // Field uses the input components, TokenInput uses Button). Every component
 // is presentational: it takes attrs and children and knows nothing about the
-// API. Only Layout and LanguageSwitch read the interface language, and only
-// to label themselves.
+// API. Only Layout, LanguageSwitch, DiscCard, and TitleTable read the
+// interface language, and only to label themselves.
 
 import m from './mithril.js';
 import { language, languages, setLanguage, t } from './i18n.js';
@@ -395,6 +395,161 @@ export function Disclosure() {
     },
   };
 }
+
+// --- discs ---------------------------------------------------------------
+
+// formatDuration renders milliseconds as h:mm:ss. Anything under an hour is
+// shown as m:ss, which is how MakeMKV reports a short title.
+export function formatDuration(milliseconds) {
+  if (!milliseconds || milliseconds < 0) return '0:00';
+  const total = Math.round(milliseconds / 1000);
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const seconds = total % 60;
+  const pad = (value) => String(value).padStart(2, '0');
+  return hours > 0 ? `${hours}:${pad(minutes)}:${pad(seconds)}` : `${minutes}:${pad(seconds)}`;
+}
+
+// formatSize renders bytes with a unit. The library deals with gigabytes, so a
+// value without a unit would be unreadable.
+export function formatSize(bytes) {
+  if (!bytes || bytes < 0) return '0 MB';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let value = bytes;
+  let index = 0;
+  while (value >= 1024 && index < units.length - 1) {
+    value /= 1024;
+    index += 1;
+  }
+  const digits = value >= 100 || index === 0 ? 0 : 1;
+  return `${value.toFixed(digits)} ${units[index]}`;
+}
+
+const badgeKindByState = {
+  needs_info: 'warning',
+  error: 'danger',
+  done: 'success',
+  ready: 'info',
+  analyzing: 'info',
+  active: 'info',
+};
+
+// stateBadgeKind maps a disc state to the badge colour. An unknown state is
+// neutral rather than invisible.
+export function stateBadgeKind(state) {
+  return badgeKindByState[state] || 'neutral';
+}
+
+function codecName(codec) {
+  if (!codec) return '';
+  // MakeMKV reports codec ids such as V_MPEG2 and A_AC3. The prefix only says
+  // which kind of stream it is, which the table already shows.
+  return codec.replace(/^[VA]S?_/, '').replace(/_/g, ' ');
+}
+
+function trackLabel(track) {
+  const parts = [codecName(track.codec)];
+  if (track.language) parts.push(track.language);
+  if (track.channels && track.channels > 2) parts.push(`${track.channels}ch`);
+  if (track.forced) parts.push(t('tracks.forced'));
+  return parts.filter(Boolean).join(' ');
+}
+
+// TitleTable lists the titles of one disc: what a scan found, and what the
+// pipeline has decided about each one. Every column is a fact the server
+// reported; nothing is inferred here.
+export const TitleTable = {
+  view: ({ attrs }) => {
+    const titles = attrs.titles || [];
+    if (titles.length === 0) {
+      return m('p', { class: 'muted' }, t('titles.empty'));
+    }
+
+    return m('div', { class: 'table-wrap' }, [
+      m('table', { class: 'table' }, [
+        m('thead', {}, [
+          m('tr', {}, [
+            m('th', {}, t('titles.source')),
+            m('th', { class: 'table__number' }, t('titles.duration')),
+            m('th', { class: 'table__number' }, t('titles.size')),
+            m('th', { class: 'table__number' }, t('titles.chapters')),
+            m('th', {}, t('titles.tracks')),
+            m('th', {}, t('titles.role')),
+          ]),
+        ]),
+        m(
+          'tbody',
+          {},
+          titles.map((title) =>
+            m(
+              'tr',
+              { key: title.id },
+              [
+                m('td', { class: 'table__mono' }, title.source_file_name),
+                m('td', { class: 'table__number' }, formatDuration(title.duration_ms)),
+                m('td', { class: 'table__number' }, formatSize(title.size_bytes)),
+                m('td', { class: 'table__number' }, String(title.chapters || 0)),
+                m(
+                  'td',
+                  {},
+                  m(
+                    'div',
+                    { class: 'chips' },
+                    (title.tracks || []).map((track, index) =>
+                      m(
+                        Badge,
+                        { key: index },
+                        [track.kind, trackLabel(track)].filter(Boolean).join(' '),
+                      ),
+                    ),
+                  ),
+                ),
+                m(
+                  'td',
+                  {},
+                  m(
+                    Badge,
+                    { kind: title.role === 'unknown' ? 'warning' : 'neutral' },
+                    t(`role.${title.role}`),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ]),
+    ]);
+  },
+};
+
+// DiscCard is one disc with its titles. It is used by the dashboard and by
+// the review list, so it takes no actions of its own.
+export const DiscCard = {
+  view: ({ attrs, children }) => {
+    const disc = attrs.disc;
+
+    return m(Card, { class: 'disc' }, [
+      m('header', { class: 'disc__head' }, [
+        m('div', { class: 'disc__identity' }, [
+          m('h3', { class: 'disc__label' }, disc.label || t('disc.unnamed')),
+          m('p', { class: 'disc__meta' }, [
+            t(`format.${disc.format}`),
+            ' · ',
+            m('span', { class: 'disc__id', title: disc.id }, disc.id.slice(0, 12)),
+          ]),
+        ]),
+        m('div', { class: 'disc__badges' }, [
+          disc.state_reason
+            ? m(Badge, { kind: 'warning' }, t(`reason.${disc.state_reason}`))
+            : null,
+          m(Badge, { kind: stateBadgeKind(disc.state) }, t(`disc.state.${disc.state}`)),
+        ]),
+      ]),
+      children || null,
+      m(TitleTable, { titles: disc.titles }),
+    ]);
+  },
+};
 
 // --- layout --------------------------------------------------------------
 

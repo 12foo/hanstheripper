@@ -31,6 +31,10 @@ const (
 	RoleMain    Role = "main"
 	RoleEpisode Role = "episode"
 	RoleIgnore  Role = "ignore"
+	// RoleUnknown is the role of a title that a scan has recorded but no
+	// mapping has decided about yet. Nothing is ripped or published while a
+	// title has this role.
+	RoleUnknown Role = "unknown"
 )
 
 // DiscState is the coarse state shown in the interface. It is derived from
@@ -274,7 +278,11 @@ type Title struct {
 	RipError   string
 	RipLogPath string
 	RipPath    string
-	Media      *Media
+	// Info is the MakeMKV report for this title, recorded by a scan. Media is
+	// what ffprobe reports about the ripped file, which exists only after a
+	// rip has produced it.
+	Info  *TitleInfo
+	Media *Media
 
 	Pub           PubState
 	PubAttempt    int

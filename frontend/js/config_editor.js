@@ -222,6 +222,22 @@ export function ConfigEditor() {
     return items;
   }
 
+  function driveSection() {
+    return m(
+      Section,
+      {
+        title: t('section.drive.title'),
+        description: t('section.drive.description'),
+      },
+      m('div', { class: 'form-grid' }, [
+        textField('device', t('field.device.label'), {
+          mono: true,
+          hint: t('field.device.hint'),
+        }),
+      ]),
+    );
+  }
+
   function storageSection() {
     return m(
       Section,
@@ -524,6 +540,7 @@ export function ConfigEditor() {
       { id: 'config-form', class: 'stack', onsubmit: save },
       [
         ...banners(),
+        driveSection(),
         storageSection(),
         toolsSection(),
         behaviourSection(),

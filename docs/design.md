@@ -4,7 +4,8 @@ This document describes the design of a home server that rips DVD and Blu-ray di
 MakeMKV, transcodes the result with ffmpeg, and publishes it into a Jellyfin-compatible
 library on NAS storage.
 
-It is a design document only. No code exists yet.
+The sections describe the intended behaviour of the whole system. A section that is not
+implemented yet says so, and the implementation status below records where the code stands.
 
 ## Purpose and scope
 
@@ -39,6 +40,22 @@ The following are explicitly out of scope:
 - Providing any clip-level editing. Output files are always complete movies or episodes.
 - Ripping extras, trailers, and other bonus material. These titles are always ignored. There
   is no configuration option for them.
+
+## Implementation status
+
+The server starts, reads and writes its configuration, serves the interface, and scans a
+disc. A scan mounts the disc read-only, computes the identity hash from the navigation
+files, runs `makemkvcon -r --minlength=0 info`, and writes the disc and its titles to the
+database. Nothing decides yet which title is the main feature or which episode it is, so a
+scanned disc is stored as `needs_info` with the reason `mapping` and every title has the role
+`unknown`. The scan is triggered at startup and by the scan endpoint.
+
+The interface shows the drive, the last scan, and every recorded disc with its titles,
+durations, chapter counts, and streams. It follows the server through the event stream.
+
+The metadata lookup, the mapping rules, the stream selection, the rip, encode, and publish
+stages, the split and remap actions, and the udev hook are not implemented. Their workers
+claim nothing, their endpoints answer 501, and a scanned disc stays in `needs_info`.
 
 ## Terminology
 
@@ -134,9 +151,11 @@ MakeMKV title indices are never used as identifiers. The source file name that M
 reports for a title (the playlist name on Blu-ray, the PGC identifier on DVD) is used
 instead, because the indices shift when the minimum title length setting changes.
 
-Mounting the disc requires that the service can mount a block device. This is an operational
-requirement; the service is either given the necessary capability or a fixed sudo rule for a
-small mount helper.
+Mounting goes through udisks (`udisksctl mount -b <device> --options ro`), which needs no
+root-owned helper when the operator's session is allowed to manage removable media. The
+mount is held only while the navigation files are read for the hash; MakeMKV reads the block
+device directly. A device that is already mounted is used where it is and left mounted
+afterwards, so an operator's own mount is not disturbed.
 
 ## Metadata lookup
 
@@ -340,8 +359,9 @@ CREATE TABLE titles (
     source_file_name TEXT NOT NULL,     -- playlist or PGC name reported by MakeMKV
     duration_ms    INTEGER NOT NULL,
     size_bytes     INTEGER,
-    role           TEXT NOT NULL,       -- main | episode | ignore
+    role           TEXT NOT NULL,       -- main | episode | ignore | unknown
     episode        INTEGER,
+    info_json      TEXT,                -- MakeMKV report: chapters, segments, streams
     config_json    TEXT,                -- only used by split rows: source title and trim range
 
     rip_state      TEXT NOT NULL,       -- pending | ripping | ripped | failed | skipped
@@ -374,6 +394,9 @@ Notes on the schema:
 - `published_path` is kept because the remap action renames published files in place.
 - `streams_json` is the result of `ffprobe` on the ripped file, not the MakeMKV report. It
   describes what actually exists.
+- `info_json` holds the MakeMKV report for the title, so that the interface can show the
+  chapters, the segment map, and the streams of a scanned disc without reading a log file.
+  The MakeMKV title index inside it is only ever valid for the run that produced it.
 - There is no separate artifact record. A title with `role = 'ignore'` is a title that can be
   ripped but is never published; a title with any other role is an artifact.
 
@@ -718,6 +741,10 @@ The configuration file and every writable directory live beside the executable:
 `completed/tv`. A path passed with `-config` can point anywhere, which is what a system
 service does with a file under `/etc`.
 
+The optical drive is named by `device`. Like `db_path` it is read once at startup, because
+the device is opened once; changing it requires a restart. The command-line flag `-device`
+overrides the file for one run.
+
 A missing TMDB API key does not prevent startup. The key is needed only when a disc has to
 be identified, and the interface reports the problem there.
 
@@ -733,6 +760,7 @@ The example below describes a system installation with a NAS. A default installa
 no file at all, uses the paths beside the executable instead.
 
 ```toml
+device        = "/dev/sr0"
 db_path       = "/var/lib/hanstheripper/hanstheripper.db"
 staging_dir   = "/var/lib/hanstheripper/staging"
 movies_root   = "/mnt/nas/movies"
@@ -812,6 +840,7 @@ busy timeout, and writes are serialized.
 Endpoints:
 
 ```
+GET    /api/drive                   drive state, the last scan, and its error
 GET    /api/config                  configuration as the editor sees it
 PUT    /api/config                  validate and write the configuration file
 POST   /api/hook/disc-inserted

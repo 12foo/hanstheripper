@@ -8,6 +8,7 @@ import m from './mithril.js';
 import { init as initI18n, t } from './i18n.js';
 import { Card, EmptyState, Layout } from './ui_components.js';
 import { ConfigEditor } from './config_editor.js';
+import { Dashboard, Review } from './discs.js';
 
 function placeholder(titleKey, descriptionKey) {
   return {
@@ -23,8 +24,8 @@ function placeholder(titleKey, descriptionKey) {
 m.route.prefix = '#!';
 
 const routes = {
-  '/dashboard': placeholder('nav.dashboard', 'page.dashboard.description'),
-  '/review': placeholder('nav.review', 'page.review.description'),
+  '/dashboard': Dashboard,
+  '/review': Review,
   '/history': placeholder('nav.history', 'page.history.description'),
   '/config': ConfigEditor,
 };

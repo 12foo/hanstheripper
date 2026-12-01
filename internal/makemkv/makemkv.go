@@ -28,7 +28,11 @@ type Driver interface {
 
 	// Info runs `makemkvcon -r info` and returns the parsed title and stream
 	// list. The title indices in the result are valid only for this run.
-	Info(ctx context.Context, dev string) (domain.DiscInfo, error)
+	//
+	// log receives the raw robot-mode output; it may be nil. The raw output is
+	// what makes a failed or surprising analysis explainable later, so the
+	// caller should pass a file when it has one.
+	Info(ctx context.Context, dev string, log io.Writer) (domain.DiscInfo, error)
 
 	// Rip runs `makemkvcon -r mkv` for one title and returns the file it
 	// produced. OutDir belongs to this title alone, so the driver does not
@@ -112,8 +116,57 @@ func parseVersion(output string) string {
 	return strings.TrimSpace(strings.TrimSuffix(match, " started"))
 }
 
-func (d *driver) Info(ctx context.Context, dev string) (domain.DiscInfo, error) {
-	return domain.DiscInfo{}, fmt.Errorf("makemkv: info %s: %w", dev, stub.ErrNotImplemented)
+// Info implements Driver. --minlength=0 is passed because MakeMKV's own
+// default would silently drop short titles before the pipeline can decide
+// about them.
+func (d *driver) Info(ctx context.Context, dev string, log io.Writer) (domain.DiscInfo, error) {
+	bin, err := tool.Open("makemkvcon", d.opts.Binary)
+	if err != nil {
+		return domain.DiscInfo{}, fmt.Errorf("makemkv: info %s: %w", dev, err)
+	}
+
+	var lines []string
+	exit, err := d.runner.Run(ctx, execx.Cmd{
+		Path: bin.Path,
+		Args: []string{"-r", "--minlength=0", "info", "dev:" + dev},
+		Env:  homeEnv(d.opts.Home),
+	}, execx.SinkFunc{
+		OnStdout: func(line []byte) {
+			lines = append(lines, string(line))
+			if log != nil {
+				log.Write(line)
+				log.Write([]byte("\n"))
+			}
+		},
+		OnStderr: func(line []byte) {
+			if log != nil {
+				log.Write(line)
+				log.Write([]byte("\n"))
+			}
+		},
+	})
+	if err != nil {
+		return domain.DiscInfo{}, fmt.Errorf("makemkv: info %s: %w", dev, err)
+	}
+	if exit.Code != 0 {
+		return domain.DiscInfo{}, fmt.Errorf("makemkv: info %s: makemkvcon exited with status %d", dev, exit.Code)
+	}
+
+	info, err := ParseInfo(lines)
+	if err != nil {
+		return domain.DiscInfo{}, fmt.Errorf("makemkv: info %s: %w", dev, err)
+	}
+	return info, nil
+}
+
+// homeEnv points the process at the MakeMKV data directory. Without it,
+// MakeMKV writes its settings and its disc cache into the operator's home
+// directory, which a service account does not have.
+func homeEnv(home string) []string {
+	if home == "" {
+		return nil
+	}
+	return []string{"HOME=" + home}
 }
 
 func (d *driver) Rip(ctx context.Context, req RipRequest) (RipResult, error) {

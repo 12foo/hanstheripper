@@ -15,6 +15,18 @@ Ground rules for working in this repository.
 - You may propose an experiment and explain what it would show; wait for approval before running it.
 - Reading files, searching the repository, and short read-only commands needed to answer a question are fine and do not need approval.
 
+## Editing files
+
+- Use the harness editing tools for file changes: the targeted edit operation for a change to
+  an existing file, the write operation for a new file or a full rewrite.
+- Do not use Python, sed, awk, shell heredocs, or similar scripts to rewrite parts of a file.
+  Those bypass the edit tool's guardrails, which exist to keep a change scoped to the text it
+  says it touches, to fail when the target text does not match, and to make the change
+  reviewable. A script that patches a file by string replacement does none of that and can
+  silently change a different part of the file.
+- Shell commands remain the right tool for searching, reading, and running the build and the
+  tests. The rule is about how file content is changed, not about using the shell at all.
+
 ## Writing design documents
 
 - Use plain, clear language. Write complete sentences.
@@ -67,10 +79,17 @@ configurations, downloaded files, logs, and anything else that is not part of th
 
 ## Current state
 
-The Go skeleton and the first frontend exist. Running the binary without arguments serves
-the interface with defaults beside the executable; no configuration file is required. The
-configuration file, its reader, its writer, its validation, and the configuration editor
-work. The interfaces of the pipeline stages and the external drivers are fixed, and the
-HTTP server starts. Most implementation functions return `stub.ErrNotImplemented`, so the
-shape of the system can be reviewed without pretending that behaviour exists. The database
-schema, the drivers, and the pipeline loops are not written yet.
+The Go service and the frontend exist and run. The configuration file, its reader, its writer,
+its validation, and the configuration editor work. The database schema is applied at startup
+(SQLite through the pure-Go driver) and holds discs and titles.
+
+A disc can be scanned: the analyzer mounts it read-only with udisks, computes the identity
+hash from the navigation files, runs `makemkvcon -r --minlength=0 info`, and records the disc
+and its titles. Nothing analyses what was found yet. A scanned disc is stored as `needs_info`
+with the reason `mapping`, every title has the role `unknown`, and the interface shows the
+disc, its titles, and their streams on the dashboard and in the review list. The scan runs at
+startup and on demand, and the interface follows it over the event stream.
+
+The metadata lookup, the mapping rules, the stream selection, and the rip, encode, and
+publish stages are not written yet. Their workers claim nothing and return, and their
+endpoints answer 501.

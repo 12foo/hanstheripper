@@ -10,6 +10,7 @@ import (
 	"hanstheripper/frontend"
 	"hanstheripper/internal/config"
 	"hanstheripper/internal/pipeline"
+	"hanstheripper/internal/store"
 )
 
 // Options is what the handler needs from the running server.
@@ -22,6 +23,8 @@ type Options struct {
 	// ConfigPath is the TOML file that the configuration editor reads and
 	// writes.
 	ConfigPath string
+	// Store is the database the disc endpoints read.
+	Store *store.DB
 }
 
 type server struct {
@@ -41,6 +44,14 @@ func New(opts Options) http.Handler {
 	mux.HandleFunc("PUT /api/config", s.putConfig)
 	mux.HandleFunc("GET /api/config/check-video-format", s.checkVideoFormat)
 
+	mux.HandleFunc("GET /api/discs", s.listDiscs)
+	mux.HandleFunc("GET /api/discs/{id}", s.getDisc)
+	mux.HandleFunc("GET /api/discs/{id}/log", s.getDiscLog)
+	mux.HandleFunc("POST /api/discs/scan", s.scanDisc)
+	mux.HandleFunc("POST /api/hook/disc-inserted", s.scanDisc)
+	mux.HandleFunc("GET /api/drive", s.getDrive)
+	mux.HandleFunc("GET /api/events", s.streamEvents)
+
 	notImplemented := func(w http.ResponseWriter, r *http.Request) {
 		slog.Default().Debug("endpoint not implemented", "method", r.Method, "path", r.URL.Path)
 		writeJSON(w, http.StatusNotImplemented, map[string]string{
@@ -49,19 +60,13 @@ func New(opts Options) http.Handler {
 	}
 
 	for _, route := range []string{
-		"POST /api/hook/disc-inserted",
-		"POST /api/discs/scan",
-		"GET /api/discs",
-		"GET /api/discs/{id}",
 		"PATCH /api/discs/{id}",
-		"GET /api/discs/{id}/log",
 		"POST /api/discs/{id}/remap",
 		"POST /api/discs/{id}/eject",
 		"DELETE /api/discs/{id}",
 		"PATCH /api/titles/{id}",
 		"POST /api/titles/{id}/split",
 		"POST /api/titles/{id}/retry",
-		"GET /api/events",
 		"POST /api/dev/simulate-disc",
 	} {
 		mux.HandleFunc(route, notImplemented)

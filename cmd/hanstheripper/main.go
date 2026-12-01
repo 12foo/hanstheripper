@@ -91,7 +91,7 @@ func runServe(args []string) error {
 	flags := flag.NewFlagSet("serve", flag.ContinueOnError)
 	configPath := flags.String("config", defaultConfigPath(), "path to the configuration file")
 	addr := flags.String("addr", "127.0.0.1:8383", "HTTP listen address")
-	devicePath := flags.String("device", "/dev/sr0", "optical drive block device")
+	devicePath := flags.String("device", "", "optical drive block device, overriding the configuration")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -104,8 +104,12 @@ func runServe(args []string) error {
 		return err
 	}
 
+	if *devicePath != "" {
+		cfg.Drive = *devicePath
+	}
+
 	logger := newLogger()
-	logger.Info("configuration loaded", "path", *configPath)
+	logger.Info("configuration loaded", "path", *configPath, "device", cfg.Drive)
 	if cfg.TMDBAPIKey == "" {
 		logger.Warn("no TMDB API key configured; disc analysis cannot look up metadata",
 			"hint", "set it in the configuration view of the web interface")
@@ -117,7 +121,7 @@ func runServe(args []string) error {
 	}
 	defer db.Close()
 
-	drv, err := drive.Open(*devicePath)
+	drv, err := drive.Open(cfg.Drive)
 	if err != nil {
 		return err
 	}
@@ -161,6 +165,7 @@ func runServe(args []string) error {
 			App:        app,
 			Config:     cfgStore,
 			ConfigPath: *configPath,
+			Store:      db,
 		}),
 		ReadHeaderTimeout: 5 * time.Second,
 	}

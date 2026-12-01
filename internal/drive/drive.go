@@ -10,8 +10,12 @@ package drive
 import (
 	"context"
 	"fmt"
-
-	"hanstheripper/internal/stub"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
 )
 
 // Drive is the one optical drive the system supports.
@@ -48,14 +52,165 @@ func Open(devicePath string) (Drive, error) {
 
 func (d *device) Device() string { return d.path }
 
+// Present reports whether media is in the drive. The kernel exposes the media
+// size in sysfs, which needs no privileges and does not spin up the disc. A
+// drive without a disc reports zero sectors.
 func (d *device) Present(ctx context.Context) (bool, error) {
-	return false, fmt.Errorf("drive %s: detect: %w", d.path, stub.ErrNotImplemented)
+	name := filepath.Base(d.path)
+	if data, err := os.ReadFile(filepath.Join("/sys", "class", "block", name, "size")); err == nil {
+		sectors, parseErr := strconv.ParseInt(strings.TrimSpace(string(data)), 10, 64)
+		if parseErr == nil {
+			return sectors > 0, nil
+		}
+	}
+
+	// The device is not backed by a block device in sysfs (a loop device, a
+	// test double). Ask blockdev instead.
+	out, err := run(ctx, "blockdev", "--getsize64", d.path)
+	if err != nil {
+		return false, fmt.Errorf("drive %s: query media: %w", d.path, err)
+	}
+	size, parseErr := strconv.ParseInt(strings.TrimSpace(out), 10, 64)
+	if parseErr != nil {
+		return false, fmt.Errorf("drive %s: query media: unexpected output %q", d.path, strings.TrimSpace(out))
+	}
+	return size > 0, nil
 }
 
+// WithMount implements Drive. An already mounted device is used where it is
+// and left mounted afterwards, so the operator's own mount is not disturbed;
+// a mount made here is released again.
 func (d *device) WithMount(ctx context.Context, fn func(root string) error) error {
-	return fmt.Errorf("drive %s: mount: %w", d.path, stub.ErrNotImplemented)
+	// One mount attempt at a time. Two scans that raced would otherwise ask
+	// udisks to mount the same device twice.
+	mountMu.Lock()
+	defer mountMu.Unlock()
+
+	root, mounted, err := d.mountPoint()
+	if err != nil {
+		return err
+	}
+	if mounted {
+		return fn(root)
+	}
+
+	root, err = d.mount(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		// The callback's error is the one worth reporting; a failing unmount
+		// is left for the next mount attempt to notice.
+		_ = d.unmount(context.WithoutCancel(ctx))
+	}()
+	return fn(root)
 }
 
+// mountPoint returns the mount root when the device is already mounted. It
+// only reads /proc/self/mounts: a device that is not there is not mounted as
+// far as this process is concerned.
+func (d *device) mountPoint() (string, bool, error) {
+	mounts, err := os.ReadFile("/proc/self/mounts")
+	if err != nil {
+		return "", false, nil
+	}
+	for _, line := range strings.Split(string(mounts), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			continue
+		}
+		if fields[0] == d.path {
+			return unescapeMount(fields[1]), true, nil
+		}
+	}
+	return "", false, nil
+}
+
+// mount mounts the device read-only with udisks and returns the mount root.
+// udisks is used instead of mount(8) because it works without a root-owned
+// helper when the operator's session is allowed to manage removable media.
+func (d *device) mount(ctx context.Context) (string, error) {
+	out, err := run(ctx, "udisksctl", "mount", "-b", d.path, "--options", "ro")
+	if err != nil {
+		return "", fmt.Errorf("drive %s: mount: %w", d.path, err)
+	}
+	root, err := parseMountedPath(out)
+	if err != nil {
+		return "", fmt.Errorf("drive %s: mount: %w", d.path, err)
+	}
+	return root, nil
+}
+
+func (d *device) unmount(ctx context.Context) error {
+	if _, err := run(ctx, "udisksctl", "unmount", "-b", d.path); err != nil {
+		return fmt.Errorf("drive %s: unmount: %w", d.path, err)
+	}
+	return nil
+}
+
+// Eject implements Drive. The disc is unmounted first, because eject fails
+// while the filesystem is in use.
 func (d *device) Eject(ctx context.Context) error {
-	return fmt.Errorf("drive %s: eject: %w", d.path, stub.ErrNotImplemented)
+	if _, mounted, err := d.mountPoint(); err == nil && mounted {
+		if err := d.unmount(ctx); err != nil {
+			return err
+		}
+	}
+
+	if _, err := run(ctx, "eject", d.path); err != nil {
+		return fmt.Errorf("drive %s: eject: %w", d.path, err)
+	}
+	return nil
+}
+
+// mountMu serializes mount attempts inside the process. Two scans that race
+// would otherwise try to mount the same device at once.
+var mountMu sync.Mutex
+
+// run executes a helper program and returns its combined output. The output
+// of these tools is short, and a failure is reported with it.
+func run(ctx context.Context, name string, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Env = append(os.Environ(), "LC_ALL=C")
+	output, err := cmd.CombinedOutput()
+	text := strings.TrimSpace(string(output))
+	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return text, fmt.Errorf("%s %s: %w", name, strings.Join(args, " "), ctxErr)
+		}
+		if text != "" {
+			return text, fmt.Errorf("%s %s: %w: %s", name, strings.Join(args, " "), err, text)
+		}
+		return text, fmt.Errorf("%s %s: %w", name, strings.Join(args, " "), err)
+	}
+	return text, nil
+}
+
+// parseMountedPath reads the mount root out of udisksctl's
+// "Mounted /dev/sr0 at /run/media/user/LABEL" message.
+func parseMountedPath(output string) (string, error) {
+	index := strings.LastIndex(output, " at ")
+	if index < 0 {
+		return "", fmt.Errorf("unexpected output %q", output)
+	}
+	root := strings.TrimSpace(output[index+len(" at "):])
+	if root == "" {
+		return "", fmt.Errorf("unexpected output %q", output)
+	}
+	if info, err := os.Stat(root); err != nil || !info.IsDir() {
+		return "", fmt.Errorf("mount point %q does not exist", root)
+	}
+	return root, nil
+}
+
+// unescapeMount decodes the octal escapes that /proc/mounts uses for spaces
+// and other characters in a path.
+func unescapeMount(field string) string {
+	replacer := strings.NewReplacer(
+		`\040`, " ",
+		`\011`, "\t",
+		`\012`, "\n",
+		`\134`, `\`,
+	)
+	return replacer.Replace(field)
 }

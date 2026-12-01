@@ -5,6 +5,15 @@
 # defaults on first start and may contain a TMDb API key.
 /hanstheripper.toml
 
+# Runtime state beside the executable: the database, the staging area, the
+# MakeMKV data directory, and the published library.
+/hanstheripper.db
+/hanstheripper.db-shm
+/hanstheripper.db-wal
+/staging/
+/completed/
+/makemkv/
+
 # Bundled third-party ffmpeg distribution (430 MB of binaries and HTML docs).
 /ffmpeg81/
 

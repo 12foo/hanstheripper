@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+	"time"
 
 	"hanstheripper/internal/config"
 	"hanstheripper/internal/drive"
@@ -84,6 +85,27 @@ type App struct {
 	parent   context.Context
 	cancel   context.CancelFunc
 	done     chan struct{}
+
+	scanMu        sync.Mutex
+	scanRequested bool
+	scanStatus    ScanStatus
+}
+
+// ScanStatus is the state of the drive scan, as the interface shows it. Only
+// one scan runs at a time; a request that arrives while one is running is
+// remembered and runs afterwards, which is what a hook that fires twice for
+// one insertion needs.
+type ScanStatus struct {
+	Running    bool      `json:"running"`
+	Pending    bool      `json:"pending"`
+	StartedAt  time.Time `json:"started_at"`
+	FinishedAt time.Time `json:"finished_at"`
+	// DiscID is the identity of the disc the last finished scan recorded. It
+	// is empty when the scan failed before the disc was identified.
+	DiscID string `json:"disc_id"`
+	// Error explains the last failed scan and is cleared by the next one that
+	// succeeds.
+	Error string `json:"error"`
 }
 
 // NewApp returns an App. A nil logger falls back to slog.Default.
@@ -93,6 +115,9 @@ func NewApp(deps Deps) *App {
 	}
 	if deps.Config == nil {
 		deps.Config = config.NewStore(config.Config{})
+	}
+	if deps.Bus == nil {
+		deps.Bus = event.New()
 	}
 	return &App{
 		deps:      deps,
@@ -127,6 +152,12 @@ func (a *App) Encoder() ffmpeg.Encoder {
 	return a.drivers.Encoder
 }
 
+// Bus returns the event bus that the HTTP event stream subscribes to.
+func (a *App) Bus() event.Bus { return a.deps.Bus }
+
+// Drive returns the optical drive the analyzer uses.
+func (a *App) Drive() drive.Drive { return a.deps.Drive }
+
 // Metadata returns the TMDB client for the current configuration.
 func (a *App) Metadata() tmdb.Client {
 	a.mu.Lock()
@@ -143,6 +174,9 @@ func (a *App) Reload(cfg config.Config) error {
 	current := a.Config()
 	if cfg.DBPath != current.DBPath {
 		return fmt.Errorf("%w: db_path", ErrRestartRequired)
+	}
+	if cfg.Drive != current.Drive {
+		return fmt.Errorf("%w: device", ErrRestartRequired)
 	}
 
 	a.mu.Lock()
@@ -203,6 +237,72 @@ func (a *App) endWork() {
 		a.busy--
 	}
 	a.mu.Unlock()
+}
+
+// RequestScan asks the analyzer to look at the disc in the drive. It does not
+// block: the analyzer runs the scan when it is not busy with another one.
+func (a *App) RequestScan() {
+	a.scanMu.Lock()
+	a.scanRequested = true
+	a.scanMu.Unlock()
+	a.Wake()
+}
+
+// ScanStatus returns the state of the drive scan.
+func (a *App) ScanStatus() ScanStatus {
+	a.scanMu.Lock()
+	defer a.scanMu.Unlock()
+
+	status := a.scanStatus
+	status.Pending = a.scanRequested
+	return status
+}
+
+// takeScanRequest consumes one scan request. It reports whether there was
+// one.
+func (a *App) takeScanRequest() bool {
+	a.scanMu.Lock()
+	defer a.scanMu.Unlock()
+
+	if !a.scanRequested {
+		return false
+	}
+	a.scanRequested = false
+	return true
+}
+
+func (a *App) setScanRunning() {
+	a.scanMu.Lock()
+	a.scanStatus = ScanStatus{Running: true, StartedAt: time.Now().UTC()}
+	a.scanMu.Unlock()
+	a.publishScanState()
+}
+
+func (a *App) setScanDisc(discID string) {
+	a.scanMu.Lock()
+	a.scanStatus.DiscID = discID
+	a.scanMu.Unlock()
+}
+
+func (a *App) setScanFinished() {
+	a.scanMu.Lock()
+	a.scanStatus.Running = false
+	a.scanStatus.FinishedAt = time.Now().UTC()
+	a.scanMu.Unlock()
+	a.publishScanState()
+}
+
+// scanFailed records why the scan failed and returns the error unchanged, so
+// a caller can write it to the log without losing the original value.
+func (a *App) scanFailed(err error) error {
+	a.scanMu.Lock()
+	a.scanStatus.Error = err.Error()
+	a.scanMu.Unlock()
+	return err
+}
+
+func (a *App) publishScanState() {
+	a.deps.Bus.Publish(event.Event{Type: event.ScanChanged, At: time.Now()})
 }
 
 // Wake releases every worker that is waiting for a state change. It is called

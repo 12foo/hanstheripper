@@ -67,6 +67,11 @@ type Config struct {
 	MoviesRoot string `toml:"movies_root"`
 	TVRoot     string `toml:"tv_root"`
 
+	// Drive is the block device of the optical drive, for example /dev/sr0.
+	// Reading a disc needs the device itself (MakeMKV) and, for hashing, a
+	// read-only mount of it.
+	Drive string `toml:"device"`
+
 	// External tools.
 	MakeMKVCon  string `toml:"makemkvcon"`
 	MakeMKVHome string `toml:"makemkv_home"`
@@ -115,6 +120,8 @@ func Default() Config {
 		StagingDir: filepath.Join(base, "staging"),
 		MoviesRoot: filepath.Join(base, "completed", "movies"),
 		TVRoot:     filepath.Join(base, "completed", "tv"),
+
+		Drive: "/dev/sr0",
 
 		MakeMKVCon:  tool.Resolve("makemkvcon", "/usr/bin/makemkvcon"),
 		MakeMKVHome: filepath.Join(base, "makemkv"),
@@ -165,6 +172,7 @@ func (c *Config) Normalize() {
 	c.StagingDir = strings.TrimSpace(c.StagingDir)
 	c.MoviesRoot = strings.TrimSpace(c.MoviesRoot)
 	c.TVRoot = strings.TrimSpace(c.TVRoot)
+	c.Drive = strings.TrimSpace(c.Drive)
 	c.MakeMKVCon = strings.TrimSpace(c.MakeMKVCon)
 	c.MakeMKVHome = strings.TrimSpace(c.MakeMKVHome)
 	c.FFmpeg = strings.TrimSpace(c.FFmpeg)
@@ -205,6 +213,7 @@ func (c Config) Validate() error {
 		{"staging_dir", c.StagingDir},
 		{"movies_root", c.MoviesRoot},
 		{"tv_root", c.TVRoot},
+		{"device", c.Drive},
 		{"makemkvcon", c.MakeMKVCon},
 		{"makemkv_home", c.MakeMKVHome},
 		{"ffmpeg", c.FFmpeg},

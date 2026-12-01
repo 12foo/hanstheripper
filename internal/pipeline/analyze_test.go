@@ -1,0 +1,284 @@
+package pipeline
+
+import (
+	"context"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"hanstheripper/internal/config"
+	"hanstheripper/internal/domain"
+	"hanstheripper/internal/event"
+	"hanstheripper/internal/makemkv"
+	"hanstheripper/internal/store"
+)
+
+// fakeDrive mounts a directory that the test prepared instead of a real disc.
+type fakeDrive struct {
+	root string
+}
+
+func (d fakeDrive) Device() string { return "/dev/fake" }
+
+func (d fakeDrive) Present(ctx context.Context) (bool, error) { return true, nil }
+
+func (d fakeDrive) WithMount(ctx context.Context, fn func(root string) error) error {
+	return fn(d.root)
+}
+
+func (d fakeDrive) Eject(ctx context.Context) error { return nil }
+
+// fakeMakeMKV reports a fixed title list and records the log it was given.
+type fakeMakeMKV struct {
+	info domain.DiscInfo
+	err  error
+}
+
+func (f fakeMakeMKV) IsReady() error { return nil }
+
+func (f fakeMakeMKV) Version(ctx context.Context) (string, error) { return "MakeMKV fake", nil }
+
+func (f fakeMakeMKV) Info(ctx context.Context, dev string, log io.Writer) (domain.DiscInfo, error) {
+	if f.err != nil {
+		return domain.DiscInfo{}, f.err
+	}
+	if log != nil {
+		io.WriteString(log, "TINFO:0,9,0,\"0:55:12\"\n")
+	}
+	// The caller stores pointers to these titles, so hand out copies.
+	return f.info, nil
+}
+
+func (f fakeMakeMKV) Rip(ctx context.Context, req makemkv.RipRequest) (makemkv.RipResult, error) {
+	return makemkv.RipResult{}, errors.New("not implemented")
+}
+
+// writeDiscTree creates the navigation files of a DVD so that the identity
+// hash has something to read.
+func writeDiscTree(t *testing.T) string {
+	t.Helper()
+
+	root := t.TempDir()
+	dir := filepath.Join(root, "VIDEO_TS")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	for name, content := range map[string]string{
+		"VIDEO_TS.IFO": "video manager",
+		"VTS_01_0.IFO": "title set one",
+		"VTS_01_1.VOB": "content",
+		"VTS_01_0.BUP": "backup",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+	}
+	return root
+}
+
+func testScanApp(t *testing.T, drivers Drivers, drv *fakeDrive) (*App, *store.DB, config.Config) {
+	t.Helper()
+
+	cfg := config.Default()
+	cfg.DBPath = filepath.Join(t.TempDir(), "test.db")
+	cfg.StagingDir = filepath.Join(t.TempDir(), "staging")
+	cfg.TMDBAPIKey = "key"
+
+	db, err := store.Open(cfg.DBPath)
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	t.Cleanup(func() { db.Close() })
+
+	app := NewApp(Deps{
+		Config:  config.NewStore(cfg),
+		Store:   db,
+		Drive:   drv,
+		Drivers: drivers,
+		Bus:     event.New(),
+	})
+	return app, db, cfg
+}
+
+func TestAnalyzerRecordsScannedDisc(t *testing.T) {
+	root := writeDiscTree(t)
+	scanInfo := domain.DiscInfo{
+		Name: "TESTDISC",
+		Titles: []domain.TitleInfo{
+			{
+				Index:          0,
+				SourceFileName: "C1",
+				Duration:       55*time.Minute + 12*time.Second,
+				SizeBytes:      1942081536,
+				Chapters:       5,
+				SegmentMap:     []string{"1-5"},
+				Tracks: []domain.Track{
+					{Kind: domain.TrackVideo, Codec: "V_MPEG2"},
+					{Kind: domain.TrackAudio, Codec: "A_AC3", Language: "ger", Channels: 2},
+				},
+			},
+			{
+				Index:          1,
+				SourceFileName: "A1",
+				Duration:       80 * time.Second,
+				SizeBytes:      72419328,
+				Chapters:       5,
+				SegmentMap:     []string{"1", "2", "3", "4", "5"},
+			},
+		},
+	}
+	app, db, cfg := testScanApp(t, Drivers{MakeMKV: fakeMakeMKV{info: scanInfo}}, &fakeDrive{root: root})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- app.Run(ctx) }()
+	defer func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatal("App.Run did not stop")
+		}
+	}()
+
+	discs := waitForDiscs(t, db, 1)
+	disc := discs[0]
+	if disc.State != domain.DiscNeedsInfo {
+		t.Errorf("disc state = %q, want needs_info", disc.State)
+	}
+	if disc.Reason != domain.ReasonMapping {
+		t.Errorf("disc reason = %q, want mapping", disc.Reason)
+	}
+	if disc.Format != domain.FormatDVD {
+		t.Errorf("disc format = %q, want dvd", disc.Format)
+	}
+	if disc.Label != "TESTDISC" {
+		t.Errorf("disc label = %q, want TESTDISC", disc.Label)
+	}
+	if len(disc.ID) != 64 {
+		t.Errorf("disc id = %q, want a hex SHA-256", disc.ID)
+	}
+
+	titles, err := db.Titles(context.Background(), disc.ID)
+	if err != nil {
+		t.Fatalf("Titles: %v", err)
+	}
+	if len(titles) != 2 {
+		t.Fatalf("got %d titles, want 2", len(titles))
+	}
+	if titles[0].Role != domain.RoleUnknown || titles[0].Rip != domain.RipPending || titles[0].Pub != domain.PubPending {
+		t.Errorf("title was not stored unassigned: %+v", titles[0])
+	}
+	if titles[0].Info == nil || len(titles[0].Info.Tracks) != 2 {
+		t.Fatalf("title info was not stored: %+v", titles[0].Info)
+	}
+	if titles[1].SourceFileName != "A1" {
+		t.Errorf("second title = %q, want A1", titles[1].SourceFileName)
+	}
+
+	logPath := filepath.Join(cfg.StagingDir, disc.ID, "analyze.log")
+	log, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatalf("analysis log was not written: %v", err)
+	}
+	if len(log) == 0 {
+		t.Error("analysis log is empty")
+	}
+	if disc.AnalyzeLogPath != logPath {
+		t.Errorf("analyze log path = %q, want %q", disc.AnalyzeLogPath, logPath)
+	}
+}
+
+func TestAnalyzerScansAgainWithoutDuplicating(t *testing.T) {
+	root := writeDiscTree(t)
+	info := domain.DiscInfo{
+		Name:   "TESTDISC",
+		Titles: []domain.TitleInfo{{Index: 0, SourceFileName: "C1", Duration: 55 * time.Minute}},
+	}
+	app, db, _ := testScanApp(t, Drivers{MakeMKV: fakeMakeMKV{info: info}}, &fakeDrive{root: root})
+
+	// Start the pipeline, wait for the startup scan, then ask for another
+	// scan and wait for it to finish.
+	app.RequestScan()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- app.Run(ctx) }()
+	defer func() {
+		cancel()
+		<-done
+	}()
+
+	discs := waitForDiscs(t, db, 1)
+	firstID := discs[0].ID
+
+	waitForScanIdle(t, app)
+	app.RequestScan()
+	waitForScanIdle(t, app)
+
+	discs, err := db.ListDiscs(context.Background(), "")
+	if err != nil {
+		t.Fatalf("ListDiscs: %v", err)
+	}
+	if len(discs) != 1 || discs[0].ID != firstID {
+		t.Fatalf("re-scan changed the disc list: %+v", discs)
+	}
+	titles, err := db.Titles(context.Background(), firstID)
+	if err != nil {
+		t.Fatalf("Titles: %v", err)
+	}
+	if len(titles) != 1 {
+		t.Fatalf("re-scan duplicated titles: %d", len(titles))
+	}
+}
+
+func TestAnalyzerReportsNoDisc(t *testing.T) {
+	app, _, _ := testScanApp(t, Drivers{MakeMKV: fakeMakeMKV{}}, &fakeDrive{root: t.TempDir()})
+	app.RequestScan()
+
+	// A directory without navigation files is not a video disc. The scan must
+	// fail with the reason and leave the server running.
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	go app.Run(ctx)
+
+	waitForScanIdle(t, app)
+	status := app.ScanStatus()
+	if status.Error == "" {
+		t.Fatal("the scan of a non-video directory reported no error")
+	}
+}
+
+func waitForDiscs(t *testing.T, db *store.DB, count int) []domain.Disc {
+	t.Helper()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		discs, err := db.ListDiscs(context.Background(), "")
+		if err != nil {
+			t.Fatalf("ListDiscs: %v", err)
+		}
+		if len(discs) >= count {
+			return discs
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("no disc was recorded within the timeout")
+	return nil
+}
+
+func waitForScanIdle(t *testing.T, app *App) {
+	t.Helper()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		status := app.ScanStatus()
+		if !status.Running && !status.Pending && !status.FinishedAt.IsZero() {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("scan did not finish within the timeout: %+v", app.ScanStatus())
+}

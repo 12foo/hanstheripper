@@ -76,6 +76,13 @@ func Write(out io.Writer, c Config) error {
 	w.line("tv_root     = %s", quote(c.TVRoot))
 
 	w.line("")
+	w.line("# --- drive -----------------------------------------------------------")
+	w.line("")
+	w.line("# Block device of the optical drive. Hashing a disc mounts it read-only")
+	w.line("# through udisks and unmounts it again; MakeMKV reads the device itself.")
+	w.line("device = %s", quote(c.Drive))
+
+	w.line("")
 	w.line("# --- external tools --------------------------------------------------")
 	w.line("")
 	w.line("makemkvcon  = %s", quote(c.MakeMKVCon))

@@ -13,34 +13,149 @@ package store
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 
 	"hanstheripper/internal/domain"
 	"hanstheripper/internal/stub"
+
+	// The pure-Go SQLite driver, as the design requires: the server is one
+	// binary and must not depend on a C toolchain at build time or on a
+	// matching system SQLite at run time.
+	_ "modernc.org/sqlite"
 )
 
-// DB is the open database. A future implementation opens it in WAL mode with
-// a busy timeout, uses one connection for writes, and runs migrations from an
-// embedded schema.
+// schema is the database layout. It is applied at every start; the
+// statements are written so that applying them twice is harmless.
+//
+// The titles table has two extra columns compared with the first draft of the
+// design: info_json keeps the MakeMKV report for a title (tracks, segment map,
+// chapter count), so that the interface can show what a disc contains and
+// which streams would be ripped without reading a log file. streams_json keeps
+// its meaning: the ffprobe result of the ripped file.
+const schema = `
+CREATE TABLE IF NOT EXISTS discs (
+    id               TEXT PRIMARY KEY,
+    format           TEXT NOT NULL,
+    label            TEXT,
+    state            TEXT NOT NULL,
+    state_reason     TEXT,
+    kind             TEXT,
+    title            TEXT,
+    year             INTEGER,
+    tmdb_id          INTEGER,
+    tmdb_json        TEXT,
+    show_id          INTEGER REFERENCES shows(id),
+    season           INTEGER,
+    selection_rule   TEXT,
+    last_seen_at     TEXT,
+    analyze_attempt  INTEGER NOT NULL DEFAULT 0,
+    analyze_error    TEXT,
+    analyze_log_path TEXT,
+    notes            TEXT,
+    created_at       TEXT NOT NULL,
+    updated_at       TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS shows (
+    id      INTEGER PRIMARY KEY,
+    name    TEXT NOT NULL,
+    year    INTEGER,
+    tmdb_id INTEGER UNIQUE
+);
+
+CREATE TABLE IF NOT EXISTS seasons (
+    id            INTEGER PRIMARY KEY,
+    show_id       INTEGER NOT NULL REFERENCES shows(id),
+    season        INTEGER NOT NULL,
+    episodes_json TEXT NOT NULL,
+    fetched_at    TEXT NOT NULL,
+    UNIQUE(show_id, season)
+);
+
+CREATE TABLE IF NOT EXISTS titles (
+    id               INTEGER PRIMARY KEY,
+    disc_id          TEXT NOT NULL REFERENCES discs(id),
+    source_file_name TEXT NOT NULL,
+    duration_ms      INTEGER NOT NULL,
+    size_bytes       INTEGER,
+    role             TEXT NOT NULL,
+    episode          INTEGER,
+    info_json        TEXT,
+    config_json      TEXT,
+    rip_state        TEXT NOT NULL,
+    rip_attempt      INTEGER NOT NULL DEFAULT 0,
+    rip_error        TEXT,
+    rip_log_path     TEXT,
+    rip_path         TEXT,
+    streams_json     TEXT,
+    pub_state        TEXT NOT NULL,
+    pub_attempt      INTEGER NOT NULL DEFAULT 0,
+    pub_error        TEXT,
+    pub_log_path     TEXT,
+    out_path         TEXT,
+    published_path   TEXT,
+    created_at       TEXT NOT NULL,
+    updated_at       TEXT NOT NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS titles_out_path
+    ON titles(disc_id, out_path) WHERE out_path IS NOT NULL;
+`
+
+// DB is the open database.
 type DB struct {
 	path string
+	sql  *sql.DB
 }
 
-// Open opens the database and applies the schema. It is not implemented yet
-// and returns without touching the filesystem so that the server can start
-// with a skeleton pipeline.
+// Open opens the database and applies the schema. The file and its directory
+// are created when they do not exist.
+//
+// SQLite runs in WAL mode with a busy timeout, and the pool holds one
+// connection: the server's writes are small and serialized anyway, and a
+// single connection makes a claim and the update it depends on impossible to
+// interleave.
 func Open(path string) (*DB, error) {
 	if path == "" {
 		return nil, fmt.Errorf("store: database path must not be empty")
 	}
-	return &DB{path: path}, nil
+	if dir := filepath.Dir(path); dir != "" && dir != "." {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return nil, fmt.Errorf("store: create %s: %w", dir, err)
+		}
+	}
+
+	dsn := "file:" + path +
+		"?_pragma=busy_timeout(5000)" +
+		"&_pragma=journal_mode(WAL)" +
+		"&_pragma=foreign_keys(1)"
+
+	conn, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, fmt.Errorf("store: open %s: %w", path, err)
+	}
+	conn.SetMaxOpenConns(1)
+
+	if err := conn.Ping(); err != nil {
+		conn.Close()
+		return nil, fmt.Errorf("store: open %s: %w", path, err)
+	}
+	if _, err := conn.Exec(schema); err != nil {
+		conn.Close()
+		return nil, fmt.Errorf("store: apply schema: %w", err)
+	}
+	return &DB{path: path, sql: conn}, nil
 }
 
 // Path returns the database file path.
 func (db *DB) Path() string { return db.path }
 
 // Close releases the database.
-func (db *DB) Close() error { return nil }
+func (db *DB) Close() error { return db.sql.Close() }
 
 // RecoveryReport says what startup recovery did.
 type RecoveryReport struct {
@@ -109,22 +224,13 @@ func (db *DB) SetPublishFailed(ctx context.Context, titleID int64, message, logP
 // information. The single function that changes a title state calls it in the
 // same transaction, so the stored disc state cannot diverge.
 func (db *DB) SetDiscState(ctx context.Context, discID string, state domain.DiscState, reason domain.NeedsReason) error {
-	return notImplemented("set disc state")
-}
-
-// Disc returns one disc.
-func (db *DB) Disc(ctx context.Context, id string) (*domain.Disc, error) {
-	return nil, notImplemented("get disc")
-}
-
-// Titles returns the titles of a disc in a stable order.
-func (db *DB) Titles(ctx context.Context, discID string) ([]domain.Title, error) {
-	return nil, notImplemented("list titles")
-}
-
-// ListDiscs returns discs, optionally filtered by state.
-func (db *DB) ListDiscs(ctx context.Context, state domain.DiscState) ([]domain.Disc, error) {
-	return nil, notImplemented("list discs")
+	_, err := db.sql.ExecContext(ctx,
+		`UPDATE discs SET state = ?, state_reason = ?, updated_at = ? WHERE id = ?`,
+		string(state), nullableString(string(reason)), now(), discID)
+	if err != nil {
+		return fmt.Errorf("store: set state of disc %s: %w", discID, err)
+	}
+	return nil
 }
 
 // RecoverInFlight puts rows that were left in a running state by a shutdown
@@ -137,3 +243,5 @@ func (db *DB) RecoverInFlight(ctx context.Context) (RecoveryReport, error) {
 func notImplemented(what string) error {
 	return fmt.Errorf("store: %s: %w", what, stub.ErrNotImplemented)
 }
+
+var errNotFound = errors.New("not found")

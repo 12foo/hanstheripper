@@ -8,6 +8,7 @@ package event
 
 import (
 	"context"
+	"sync"
 	"time"
 
 	"hanstheripper/internal/domain"
@@ -21,6 +22,9 @@ const (
 	DiscChanged Type = "disc_changed"
 	// TitleChanged says that a title row changed; the client re-reads it.
 	TitleChanged Type = "title_changed"
+	// ScanChanged says that the state of the drive scan changed; the client
+	// re-reads the drive status.
+	ScanChanged Type = "scan_changed"
 	// Progress carries a progress report for one title.
 	Progress Type = "progress"
 )
@@ -48,17 +52,63 @@ type Bus interface {
 }
 
 // New returns the in-process bus.
-func New() Bus { return nopBus{} }
+func New() Bus {
+	return &bus{subscribers: map[int]chan Event{}}
+}
 
-// nopBus drops everything. It is the placeholder until the SSE endpoint
-// exists.
-type nopBus struct{}
+// subscriberBuffer is how many events a slow subscriber may fall behind
+// before it loses them. Losing events is safe by design: the client re-reads
+// the state after every event it does receive, and the state is the truth.
+const subscriberBuffer = 16
 
-var _ Bus = nopBus{}
+type bus struct {
+	mu          sync.Mutex
+	next        int
+	subscribers map[int]chan Event
+}
 
-func (nopBus) Publish(Event) {}
+var _ Bus = (*bus)(nil)
 
-func (nopBus) Subscribe(ctx context.Context) (<-chan Event, func()) {
-	ch := make(chan Event)
-	return ch, func() {}
+func (b *bus) Publish(ev Event) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	for _, ch := range b.subscribers {
+		select {
+		case ch <- ev:
+		default:
+			// The subscriber is behind. Dropping the event costs it one
+			// refresh, not correctness.
+		}
+	}
+}
+
+func (b *bus) Subscribe(ctx context.Context) (<-chan Event, func()) {
+	ch := make(chan Event, subscriberBuffer)
+
+	b.mu.Lock()
+	id := b.next
+	b.next++
+	b.subscribers[id] = ch
+	b.mu.Unlock()
+
+	var once sync.Once
+	release := func() {
+		once.Do(func() {
+			b.mu.Lock()
+			delete(b.subscribers, id)
+			b.mu.Unlock()
+			// The channel is closed under no lock here, but no sender can be
+			// holding it any more: Publish only sees subscribers in the map
+			// and it holds the lock while sending.
+			close(ch)
+		})
+	}
+
+	go func() {
+		<-ctx.Done()
+		release()
+	}()
+
+	return ch, release
 }

@@ -693,6 +693,12 @@ p {
   color: var(--muted);
 }
 
+.badge--info {
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
 .badge--success {
   border-color: color-mix(in srgb, var(--ok) 40%, var(--border));
   background: var(--ok-soft);
@@ -847,6 +853,135 @@ p {
   padding: 0 20px 32px;
   color: var(--muted);
   font-size: 12px;
+}
+
+/* --- discs --------------------------------------------------------------- */
+
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px 32px;
+}
+
+.fact {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.fact__label {
+  font-size: 11.5px;
+  font-weight: 620;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.fact__value {
+  font-size: 14px;
+}
+
+.fact__value--mono {
+  font-family: var(--mono);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.card .banner + .banner,
+.facts + .banner {
+  margin-top: 14px;
+}
+
+.disc {
+  padding: 18px 20px 20px;
+}
+
+.disc__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.disc__label {
+  font-size: 16.5px;
+  font-weight: 620;
+  overflow-wrap: anywhere;
+}
+
+.disc__meta {
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.disc__id {
+  font-family: var(--mono);
+}
+
+.disc__badges {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.disc .banner {
+  margin-top: 14px;
+}
+
+.table-wrap {
+  margin-top: 14px;
+  overflow-x: auto;
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13.5px;
+}
+
+.table th {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 620;
+  letter-spacing: 0.05em;
+  text-align: left;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.table td {
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+}
+
+.table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.table__number {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.table__mono {
+  font-family: var(--mono);
+  white-space: nowrap;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.muted {
+  color: var(--muted);
 }
 
 /* --- small screens ------------------------------------------------------- */

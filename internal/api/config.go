@@ -27,6 +27,7 @@ type configData struct {
 	StagingDir string `json:"staging_dir"`
 	MoviesRoot string `json:"movies_root"`
 	TVRoot     string `json:"tv_root"`
+	Device     string `json:"device"`
 
 	MakeMKVCon  string `json:"makemkvcon"`
 	MakeMKVHome string `json:"makemkv_home"`
@@ -247,13 +248,15 @@ func (s *server) putConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// db_path is the one restart-only setting. Apply everything else even
-	// when the new file also names a different database, and keep the old
-	// path in the running configuration until the next start.
-	restartRequired := cfg.DBPath != current.DBPath
+	// db_path and device are the restart-only settings: the database is
+	// opened and the drive is opened once, at startup. Everything else is
+	// applied to the running process, and the old value of a restart-only
+	// setting stays in force until the next start.
+	restartRequired := cfg.DBPath != current.DBPath || cfg.Drive != current.Drive
 	applyCfg := cfg
 	if restartRequired {
 		applyCfg.DBPath = current.DBPath
+		applyCfg.Drive = current.Drive
 	}
 	changed := configFingerprint(applyCfg) != configFingerprint(current)
 	applied := false
@@ -347,6 +350,7 @@ func configToData(c config.Config) configData {
 		StagingDir:      c.StagingDir,
 		MoviesRoot:      c.MoviesRoot,
 		TVRoot:          c.TVRoot,
+		Device:          c.Drive,
 		MakeMKVCon:      c.MakeMKVCon,
 		MakeMKVHome:     c.MakeMKVHome,
 		FFmpeg:          c.FFmpeg,
@@ -383,6 +387,7 @@ func (d configData) toConfig() (config.Config, []string) {
 		StagingDir:      d.StagingDir,
 		MoviesRoot:      d.MoviesRoot,
 		TVRoot:          d.TVRoot,
+		Drive:           d.Device,
 		MakeMKVCon:      d.MakeMKVCon,
 		MakeMKVHome:     d.MakeMKVHome,
 		FFmpeg:          d.FFmpeg,

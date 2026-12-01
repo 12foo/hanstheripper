@@ -47,4 +47,41 @@ export const api = {
   checkVideoFormat(format) {
     return request('GET', `/api/config/check-video-format?format=${encodeURIComponent(format)}`);
   },
+  driveStatus() {
+    return request('GET', '/api/drive');
+  },
+  listDiscs(state) {
+    const query = state ? `?state=${encodeURIComponent(state)}` : '';
+    return request('GET', `/api/discs${query}`);
+  },
+  getDisc(id) {
+    return request('GET', `/api/discs/${encodeURIComponent(id)}`);
+  },
+  getDiscLog(id) {
+    return fetch(`/api/discs/${encodeURIComponent(id)}/log`).then((response) => {
+      if (!response.ok) throw new ApiError(`log request failed with status ${response.status}`, response.status, null);
+      return response.text();
+    });
+  },
+  scanDisc() {
+    return request('POST', '/api/discs/scan');
+  },
+  // events subscribes to the server-sent event stream. Every event is a hint:
+  // the handler re-reads the state it cares about. EventSource reconnects on
+  // its own, so a restart of the server does not break the page.
+  events(handlers) {
+    const source = new EventSource('/api/events');
+    for (const [type, handler] of Object.entries(handlers)) {
+      source.addEventListener(type, (event) => {
+        let data = null;
+        try {
+          data = JSON.parse(event.data);
+        } catch {
+          data = null;
+        }
+        handler(data);
+      });
+    }
+    return () => source.close();
+  },
 };

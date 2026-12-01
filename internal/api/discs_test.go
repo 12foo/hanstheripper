@@ -1,0 +1,239 @@
+package api
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"hanstheripper/internal/config"
+	"hanstheripper/internal/domain"
+	"hanstheripper/internal/event"
+	"hanstheripper/internal/pipeline"
+	"hanstheripper/internal/store"
+)
+
+func discTestServer(t *testing.T) (http.Handler, *store.DB, *pipeline.App) {
+	t.Helper()
+
+	db, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	t.Cleanup(func() { db.Close() })
+
+	cfg := config.Default()
+	app := pipeline.NewApp(pipeline.Deps{
+		Config: config.NewStore(cfg),
+		Store:  db,
+		Bus:    event.New(),
+	})
+
+	handler := New(Options{App: app, Config: config.NewStore(cfg), Store: db})
+	return handler, db, app
+}
+
+func saveTestDisc(t *testing.T, db *store.DB, logPath string) domain.Disc {
+	t.Helper()
+
+	disc := domain.Disc{
+		ID:             strings.Repeat("ab", 32),
+		Format:         domain.FormatDVD,
+		Label:          "TESTDISC",
+		State:          domain.DiscNeedsInfo,
+		Reason:         domain.ReasonMapping,
+		Kind:           domain.KindUnknown,
+		LastSeenAt:     time.Now().UTC(),
+		AnalyzeLogPath: logPath,
+	}
+	titles := []domain.Title{
+		{
+			SourceFileName: "C1",
+			Duration:       55*time.Minute + 12*time.Second,
+			SizeBytes:      1942081536,
+			Role:           domain.RoleUnknown,
+			Rip:            domain.RipPending,
+			Pub:            domain.PubPending,
+			Info: &domain.TitleInfo{
+				Chapters:   5,
+				SegmentMap: []string{"1-5"},
+				Tracks: []domain.Track{
+					{Kind: domain.TrackVideo, Codec: "V_MPEG2"},
+					{Kind: domain.TrackAudio, Codec: "A_AC3", Language: "ger", Channels: 2, Default: true},
+				},
+			},
+		},
+	}
+	if _, err := db.SaveScan(context.Background(), disc, titles); err != nil {
+		t.Fatalf("SaveScan: %v", err)
+	}
+	return disc
+}
+
+func TestListDiscsEmpty(t *testing.T) {
+	handler, _, _ := discTestServer(t)
+
+	rec, body := do(t, handler, http.MethodGet, "/api/discs", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	discs, ok := body["discs"].([]any)
+	if !ok || len(discs) != 0 {
+		t.Fatalf("discs = %#v, want an empty list", body["discs"])
+	}
+}
+
+func TestListDiscsReturnsTitles(t *testing.T) {
+	handler, db, _ := discTestServer(t)
+	saveTestDisc(t, db, "")
+
+	rec, body := do(t, handler, http.MethodGet, "/api/discs", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+
+	discs := body["discs"].([]any)
+	if len(discs) != 1 {
+		t.Fatalf("got %d discs, want 1", len(discs))
+	}
+
+	disc := discs[0].(map[string]any)
+	if disc["label"] != "TESTDISC" {
+		t.Errorf("label = %v", disc["label"])
+	}
+	if disc["state"] != "needs_info" || disc["state_reason"] != "mapping" {
+		t.Errorf("state = %v/%v", disc["state"], disc["state_reason"])
+	}
+
+	titles := disc["titles"].([]any)
+	if len(titles) != 1 {
+		t.Fatalf("got %d titles, want 1", len(titles))
+	}
+	title := titles[0].(map[string]any)
+	if title["source_file_name"] != "C1" {
+		t.Errorf("source file name = %v", title["source_file_name"])
+	}
+	if title["duration_ms"].(float64) != float64((55*time.Minute + 12*time.Second).Milliseconds()) {
+		t.Errorf("duration_ms = %v", title["duration_ms"])
+	}
+	if title["role"] != "unknown" {
+		t.Errorf("role = %v", title["role"])
+	}
+
+	tracks := title["tracks"].([]any)
+	if len(tracks) != 2 {
+		t.Fatalf("got %d tracks, want 2: %#v", len(tracks), tracks)
+	}
+	audio := tracks[1].(map[string]any)
+	if audio["kind"] != "audio" || audio["language"] != "ger" {
+		t.Errorf("audio track = %#v", audio)
+	}
+}
+
+func TestGetDisc(t *testing.T) {
+	handler, db, _ := discTestServer(t)
+	disc := saveTestDisc(t, db, "")
+
+	rec, body := do(t, handler, http.MethodGet, "/api/discs/"+disc.ID, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if body["id"] != disc.ID {
+		t.Fatalf("id = %v, want %s", body["id"], disc.ID)
+	}
+}
+
+func TestGetUnknownDisc(t *testing.T) {
+	handler, _, _ := discTestServer(t)
+
+	rec, _ := do(t, handler, http.MethodGet, "/api/discs/does-not-exist", nil)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404", rec.Code)
+	}
+}
+
+func TestGetDiscLog(t *testing.T) {
+	handler, db, _ := discTestServer(t)
+
+	logPath := filepath.Join(t.TempDir(), "analyze.log")
+	if err := os.WriteFile(logPath, []byte("TINFO:0,9,0,\"0:55:12\"\n"), 0o644); err != nil {
+		t.Fatalf("write log: %v", err)
+	}
+	disc := saveTestDisc(t, db, logPath)
+
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/discs/"+disc.ID+"/log", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), "TINFO") {
+		t.Fatalf("body = %q", rec.Body.String())
+	}
+}
+
+func TestScanRequestsAScan(t *testing.T) {
+	handler, _, app := discTestServer(t)
+
+	rec, body := do(t, handler, http.MethodPost, "/api/discs/scan", nil)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("status = %d, want 202", rec.Code)
+	}
+	if body["scanning"] != true {
+		t.Fatalf("body = %#v", body)
+	}
+	if !app.ScanStatus().Pending {
+		t.Fatal("the scan request was not remembered")
+	}
+}
+
+func TestDriveWithoutADrive(t *testing.T) {
+	handler, _, _ := discTestServer(t)
+
+	rec, body := do(t, handler, http.MethodGet, "/api/drive", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if body["present"] != false {
+		t.Fatalf("present = %v, want false", body["present"])
+	}
+	if body["present_error"] == "" {
+		t.Fatal("no reason was reported for the missing drive")
+	}
+}
+
+func TestEventStreamDeliversEvents(t *testing.T) {
+	handler, _, app := discTestServer(t)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	request := httptest.NewRequest(http.MethodGet, "/api/events", nil).WithContext(ctx)
+	recorder := httptest.NewRecorder()
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		handler.ServeHTTP(recorder, request)
+	}()
+
+	// Give the handler a moment to subscribe, then publish.
+	time.Sleep(50 * time.Millisecond)
+	app.Bus().Publish(event.Event{
+		Type:   event.DiscChanged,
+		DiscID: "abc",
+		At:     time.Now().UTC(),
+	})
+	time.Sleep(50 * time.Millisecond)
+	cancel()
+	<-done
+
+	body := recorder.Body.String()
+	if !strings.Contains(body, "event: disc_changed") {
+		t.Fatalf("stream did not carry the event: %q", body)
+	}
+	if !strings.Contains(body, `"disc_id":"abc"`) {
+		t.Fatalf("event payload has no disc id: %q", body)
+	}
+}

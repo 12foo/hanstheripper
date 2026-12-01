@@ -1,0 +1,18 @@
+# Example udev rule for hanstheripper's disc insertion hook.
+#
+# Install it as /etc/udev/rules.d/99-hanstheripper.rules, then reload the rules:
+#
+#   sudo udevadm control --reload-rules
+#
+# Insert a disc to test it. Adjust the command path if hanstheripper is not
+# installed in /usr/local/bin. If the server does not listen on the default
+# 127.0.0.1:8383, pass its address explicitly, for example:
+#
+#   RUN+="/usr/local/bin/hanstheripper hook -addr 192.168.1.10:8383 %k"
+#
+# The hook only posts the device name to the running server. The server does
+# the actual scan, so the udev rule stays short and the rule does not block
+# udev while MakeMKV reads the disc.
+
+SUBSYSTEM=="block", KERNEL=="sr[0-9]*", ENV{ID_CDROM}=="1", ENV{ID_CDROM_MEDIA}=="1", ACTION=="change", \
+  RUN+="/usr/local/bin/hanstheripper hook %k"

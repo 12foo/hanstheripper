@@ -1,33 +1,21 @@
 // Application shell and routes.
 //
 // Routing uses the hash prefix, so the server only ever serves index.html at
-// / and the embedded files below it. Views that are not built yet show an
-// honest empty state instead of a broken page.
+// / and the embedded files below it.
 
 import m from './mithril.js';
-import { init as initI18n, t } from './i18n.js';
-import { Card, EmptyState, Layout } from './ui_components.js';
+import { init as initI18n } from './i18n.js';
 import { ConfigEditor } from './config_editor.js';
 import { Dashboard } from './discs.js';
+import { History } from './history.js';
 import { Review } from './review.js';
-
-function placeholder(titleKey, descriptionKey) {
-  return {
-    view: () =>
-      m(
-        Layout,
-        { title: t(titleKey) },
-        m(Card, {}, m(EmptyState, { title: t('placeholder.title'), description: t(descriptionKey) })),
-      ),
-  };
-}
 
 m.route.prefix = '#!';
 
 const routes = {
   '/dashboard': Dashboard,
   '/review': Review,
-  '/history': placeholder('nav.history', 'page.history.description'),
+  '/history': History,
   '/config': ConfigEditor,
 };
 

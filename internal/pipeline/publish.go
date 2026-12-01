@@ -47,6 +47,7 @@ func (w *publisher) Run(ctx context.Context) error {
 		return err
 	}
 	w.removeFinishedStaging(ctx)
+	w.pruneHistory(ctx)
 	w.app.endWork()
 
 	for {
@@ -176,8 +177,8 @@ func (w *publisher) finishPublish(ctx context.Context, title domain.Title) error
 	w.app.log.Info("published title",
 		"disc", title.DiscID, "title", title.SourceFileName,
 		"file", title.OutPath, "attempt", title.PubAttempt)
-	publishTitleEvent(w.app.Bus(), title.DiscID, title.ID)
 	w.cleanupDisc(ctx, title.DiscID)
+	publishTitleEvent(w.app.Bus(), title.DiscID, title.ID)
 	return nil
 }
 
@@ -300,6 +301,25 @@ func (w *publisher) cleanupDisc(ctx context.Context, discID string) {
 		return
 	}
 	w.removeStaging(discID)
+	w.pruneHistory(ctx)
+}
+
+// pruneHistory enforces the history limit and removes the staging directories
+// of the discs whose rows were just dropped. Staging cleanup already runs when
+// a disc becomes done, so this second removal is normally a no-op; it covers a
+// crash that left files behind before the disc was pruned.
+func (w *publisher) pruneHistory(ctx context.Context) {
+	if w.app.deps.Store == nil {
+		return
+	}
+	removed, err := w.app.deps.Store.PruneDoneDiscs(ctx, store.HistoryLimit)
+	if err != nil {
+		w.app.log.Warn("could not prune the disc history", "error", err)
+		return
+	}
+	for _, discID := range removed {
+		w.removeStaging(discID)
+	}
 }
 
 // removeFinishedStaging removes the staging directories of discs that are done

@@ -1,9 +1,10 @@
 // The dashboard.
 //
-// It shows the drive, the last scan, and every recorded disc with its titles.
-// The review list is a separate view with its own state, because it is an
-// editor rather than a report; both follow the event stream, so a scan or a
-// mapping shows up in the other view without a reload.
+// It shows the drive, the last scan, and every disc that is still in progress
+// with its titles. Completed discs move to the history view. The review list
+// is a separate view with its own state, because it is an editor rather than a
+// report; all views follow the event stream, so a scan or a mapping shows up
+// in the others without a reload.
 //
 // A scan records the disc and its titles with the role "unknown" and the disc
 // state "needs_info". The review list turns that into a decision.
@@ -47,7 +48,10 @@ function refresh() {
   Promise.all([api.driveStatus(), api.listDiscs()])
     .then(([drive, discs]) => {
       state.drive = drive;
-      state.discs = discs.discs || [];
+      // Completed discs belong to the history. The dashboard is the view of
+      // work that is still in progress, including a disc whose titles failed
+      // and wait for the operator.
+      state.discs = (discs.discs || []).filter((disc) => disc.state !== 'done');
       state.error = null;
     })
     .catch((error) => {

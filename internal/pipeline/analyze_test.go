@@ -33,8 +33,9 @@ func (d fakeDrive) Eject(ctx context.Context) error { return nil }
 
 // fakeMakeMKV reports a fixed title list and records the log it was given.
 type fakeMakeMKV struct {
-	info domain.DiscInfo
-	err  error
+	info  domain.DiscInfo
+	err   error
+	calls *int
 }
 
 func (f fakeMakeMKV) IsReady() error { return nil }
@@ -42,6 +43,9 @@ func (f fakeMakeMKV) IsReady() error { return nil }
 func (f fakeMakeMKV) Version(ctx context.Context) (string, error) { return "MakeMKV fake", nil }
 
 func (f fakeMakeMKV) Info(ctx context.Context, dev string, log io.Writer) (domain.DiscInfo, error) {
+	if f.calls != nil {
+		*f.calls = *f.calls + 1
+	}
 	if f.err != nil {
 		return domain.DiscInfo{}, f.err
 	}
@@ -232,6 +236,76 @@ func TestAnalyzerScansAgainWithoutDuplicating(t *testing.T) {
 	}
 	if len(titles) != 1 {
 		t.Fatalf("re-scan duplicated titles: %d", len(titles))
+	}
+}
+
+func TestAnalyzerLeavesACompletedDiscInHistory(t *testing.T) {
+	root := writeDiscTree(t)
+	info := domain.DiscInfo{
+		Name:   "TESTDISC",
+		Titles: []domain.TitleInfo{{Index: 0, SourceFileName: "C1", Duration: 55 * time.Minute}},
+	}
+	calls := 0
+	app, db, _ := testScanApp(t, Drivers{MakeMKV: fakeMakeMKV{info: info, calls: &calls}}, &fakeDrive{root: root})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	if err := newAnalyzer(app).scan(ctx); err != nil {
+		t.Fatalf("first scan: %v", err)
+	}
+	discs, err := db.ListDiscs(ctx, "")
+	if err != nil || len(discs) != 1 {
+		t.Fatalf("after the first scan: %d discs, %v", len(discs), err)
+	}
+	discID := discs[0].ID
+	if calls != 1 {
+		t.Fatalf("MakeMKV info calls = %d, want 1", calls)
+	}
+
+	if err := db.SetDiscState(ctx, discID, domain.DiscDone, domain.ReasonNone); err != nil {
+		t.Fatalf("SetDiscState: %v", err)
+	}
+	before, err := db.Disc(ctx, discID)
+	if err != nil {
+		t.Fatalf("Disc: %v", err)
+	}
+
+	// The same disc is inserted again. Its identity is read, but the title
+	// list is not requested again and the stored record is not touched.
+	if err := newAnalyzer(app).scan(ctx); err != nil {
+		t.Fatalf("scan of the completed disc: %v", err)
+	}
+	if calls != 1 {
+		t.Errorf("MakeMKV info calls = %d, want the completed disc to be skipped", calls)
+	}
+	after, err := db.Disc(ctx, discID)
+	if err != nil {
+		t.Fatalf("Disc: %v", err)
+	}
+	if after.State != domain.DiscDone {
+		t.Errorf("disc state = %q, want done", after.State)
+	}
+	if !after.LastSeenAt.Equal(before.LastSeenAt) {
+		t.Errorf("last seen changed from %v to %v", before.LastSeenAt, after.LastSeenAt)
+	}
+	if app.currentDisc() != "" {
+		t.Errorf("the completed disc is still current: %q", app.currentDisc())
+	}
+
+	// Removing the history entry is what allows the disc to be scanned and
+	// ripped again.
+	if err := db.DeleteDisc(ctx, discID); err != nil {
+		t.Fatalf("DeleteDisc: %v", err)
+	}
+	if err := newAnalyzer(app).scan(ctx); err != nil {
+		t.Fatalf("scan after deleting the history entry: %v", err)
+	}
+	if calls != 2 {
+		t.Errorf("MakeMKV info calls = %d, want 2 after the history entry was deleted", calls)
+	}
+	discs, err = db.ListDiscs(ctx, "")
+	if err != nil || len(discs) != 1 || discs[0].ID != discID {
+		t.Fatalf("the disc was not recorded again: %+v, %v", discs, err)
 	}
 }
 

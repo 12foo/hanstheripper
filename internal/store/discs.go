@@ -250,7 +250,8 @@ func (db *DB) DeleteDisc(ctx context.Context, discID string) error {
 }
 
 // ListDiscs returns discs, most recently seen first, optionally filtered by
-// state.
+// state. Completed discs are instead ordered by when they finished, because
+// that is the order the history shows.
 func (db *DB) ListDiscs(ctx context.Context, state domain.DiscState) ([]domain.Disc, error) {
 	query := `SELECT ` + discColumns + ` FROM discs`
 	var args []any
@@ -258,7 +259,11 @@ func (db *DB) ListDiscs(ctx context.Context, state domain.DiscState) ([]domain.D
 		query += ` WHERE state = ?`
 		args = append(args, string(state))
 	}
-	query += ` ORDER BY COALESCE(last_seen_at, created_at) DESC, id`
+	if state == domain.DiscDone {
+		query += ` ORDER BY updated_at DESC, id DESC`
+	} else {
+		query += ` ORDER BY COALESCE(last_seen_at, created_at) DESC, id`
+	}
 
 	rows, err := db.sql.QueryContext(ctx, query, args...)
 	if err != nil {

@@ -10,6 +10,7 @@ import (
 	"hanstheripper/internal/discid"
 	"hanstheripper/internal/domain"
 	"hanstheripper/internal/event"
+	"hanstheripper/internal/store"
 )
 
 // analyzer turns a disc that is in the drive into a set of title rows.
@@ -115,6 +116,26 @@ func (w *analyzer) scan(ctx context.Context) error {
 	cancelMount()
 	if mountErr != nil {
 		return w.app.scanFailed(mountErr)
+	}
+
+	// A completed disc is left in history. Scanning and ripping it again would
+	// create a second set of files for one disc, so the operator has to remove
+	// the history entry first. The identity is known at this point, which is
+	// why the guard sits before the MakeMKV info run and before the titles are
+	// written again.
+	if w.app.deps.Store != nil {
+		known, err := w.app.deps.Store.Disc(ctx, ident.hash)
+		switch {
+		case err == nil && known.State == domain.DiscDone:
+			w.app.clearCurrentDisc()
+			w.app.setScanDisc(known.ID)
+			w.app.log.Info("completed disc ignored",
+				"disc", known.ID, "label", known.Label,
+				"hint", "delete the disc from history to scan and rip it again")
+			return nil
+		case err != nil && !store.IsNotFound(err):
+			return w.app.scanFailed(err)
+		}
 	}
 
 	logFile, logPath := openAnalyzeLog(cfg.StagingDir, ident.hash)

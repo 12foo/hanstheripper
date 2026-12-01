@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -336,6 +337,97 @@ func TestPublisherResumesInterruptedPublishes(t *testing.T) {
 				t.Errorf("published content = %q, want %q", content, c.want)
 			}
 		})
+	}
+}
+
+func TestPublisherPrunesCompletedHistoryAtStartup(t *testing.T) {
+	cfg := testPublishConfig(t)
+	app, db := testPublishApp(t, cfg)
+	ctx := context.Background()
+
+	const total = store.HistoryLimit + 2
+	for i := 0; i < total; i++ {
+		discID := fmt.Sprintf("done-%02d", i)
+		disc := domain.Disc{
+			ID:         discID,
+			Format:     domain.FormatDVD,
+			Label:      discID,
+			State:      domain.DiscNeedsInfo,
+			Reason:     domain.ReasonMapping,
+			Kind:       domain.KindUnknown,
+			LastSeenAt: time.Now().UTC(),
+		}
+		titles := []domain.Title{{
+			SourceFileName: "C1",
+			Duration:       time.Hour,
+			SizeBytes:      100,
+			Role:           domain.RoleUnknown,
+			Rip:            domain.RipPending,
+			Pub:            domain.PubPending,
+		}}
+		if _, err := db.SaveScan(ctx, disc, titles); err != nil {
+			t.Fatalf("SaveScan %s: %v", discID, err)
+		}
+		stored, err := db.Titles(ctx, discID)
+		if err != nil {
+			t.Fatalf("Titles %s: %v", discID, err)
+		}
+		outPath := filepath.Join(cfg.MoviesRoot, discID, discID+".mkv")
+		if err := db.SaveMapping(ctx, discID, store.DiscMapping{
+			Kind:          domain.KindMovie,
+			Title:         discID,
+			SelectionRule: "+sel:all",
+			State:         domain.DiscReady,
+			Titles:        []store.TitleMapping{{ID: stored[0].ID, Role: domain.RoleMain, OutPath: outPath}},
+		}); err != nil {
+			t.Fatalf("SaveMapping %s: %v", discID, err)
+		}
+		if err := db.SetRipped(ctx, stored[0].ID, filepath.Join(cfg.StagingDir, discID, "title.mkv"), sourceMedia()); err != nil {
+			t.Fatalf("SetRipped %s: %v", discID, err)
+		}
+		if err := db.SetEncoded(ctx, stored[0].ID); err != nil {
+			t.Fatalf("SetEncoded %s: %v", discID, err)
+		}
+		if err := db.SetPublished(ctx, stored[0].ID, outPath); err != nil {
+			t.Fatalf("SetPublished %s: %v", discID, err)
+		}
+
+		staging := filepath.Join(cfg.StagingDir, discID)
+		if err := os.MkdirAll(staging, 0o755); err != nil {
+			t.Fatalf("create staging %s: %v", discID, err)
+		}
+		if err := os.WriteFile(filepath.Join(staging, "leftover.log"), []byte("log"), 0o644); err != nil {
+			t.Fatalf("write staging %s: %v", discID, err)
+		}
+	}
+
+	stop := runPublisher(t, app)
+	defer stop()
+
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		discs, err := db.ListDiscs(ctx, domain.DiscDone)
+		if err != nil {
+			t.Fatalf("ListDiscs: %v", err)
+		}
+		if len(discs) == store.HistoryLimit {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	discs, err := db.ListDiscs(ctx, domain.DiscDone)
+	if err != nil {
+		t.Fatalf("ListDiscs: %v", err)
+	}
+	if len(discs) != store.HistoryLimit {
+		t.Fatalf("got %d completed discs, want %d", len(discs), store.HistoryLimit)
+	}
+	for _, id := range []string{"done-00", "done-01"} {
+		if _, err := db.Disc(ctx, id); !store.IsNotFound(err) {
+			t.Errorf("Disc(%s) error = %v, want not found", id, err)
+		}
+		waitForPathGone(t, filepath.Join(cfg.StagingDir, id))
 	}
 }
 

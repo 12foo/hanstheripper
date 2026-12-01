@@ -60,7 +60,22 @@ The interface shows the drive, the last scan, and every recorded disc with its t
 durations, chapter counts, streams, and the decision that was made about them. It follows the
 server through the event stream.
 
-The metadata lookup, the rip, encode, and publish stages, the split, remap, eject, and delete
+The rip stage is implemented. It writes the selection rule into the MakeMKV settings file under
+`makemkv_home`, resolves the title index from a fresh info run by source file name, rips each
+produced title into its own staging directory, verifies the duration with ffprobe, retries a
+failure up to three times, waits when the staging disk is full, and ejects the disc when no rip
+is left. Startup recovery puts a title that a shutdown interrupted back to pending.
+
+The MakeMKV key is managed. A key entered as `makemkv_key` is written to `settings.conf` and
+overrides the beta key. Without a configured key, the server fetches the current beta key from
+the MakeMKV forum when MakeMKV rejects the stored key or reports that the evaluation period
+expired, writes it to `settings.conf`, and retries the failed operation once. The fetches are
+throttled, and a key that is accepted is not replaced.
+
+The dashboard shows each produced title's rip state and progress. A disc that is waiting for
+staging space is only reported in the log so far.
+
+The metadata lookup, the encode and publish stages, the split, remap, delete, and manual eject
 actions, and the notes field are not implemented. Their workers claim nothing and their
 endpoints answer 501. The hook endpoint and the `hook` command exist; the udev rule that calls
 them is not part of the repository.
@@ -168,6 +183,11 @@ root-owned helper when the operator's session is allowed to manage removable med
 mount is held only while the navigation files are read for the hash; MakeMKV reads the block
 device directly. A device that is already mounted is used where it is and left mounted
 afterwards, so an operator's own mount is not disturbed.
+
+A scan request that arrives while a rip is running is dropped rather than queued. The disc
+being ripped has already been scanned and cannot change while it stays in the drive, so
+waiting for the rip would only delay the scan until it could say nothing new. A scan that is
+already running when a rip starts still holds the drive, and the rip waits for it.
 
 ## Metadata lookup
 
@@ -306,7 +326,7 @@ tracks that the configured policy wants. This reduces staging space and rip writ
 
 MakeMKV has no command-line option for selecting streams within a title. Selection is
 controlled by the `app_DefaultSelectionString` setting in `settings.conf`, which MakeMKV
-reads from its application data directory. The server writes that file from its own
+reads from `$HOME/.MakeMKV/settings.conf`. The server writes that file from its own
 configuration and points the MakeMKV process at the directory by setting `HOME`.
 
 The rule is generated from the configuration, always keeps untagged tracks, and always keeps
@@ -807,7 +827,8 @@ out-of-order disc insertion.
 - Before a rip is claimed, the server checks free space on the staging filesystem. If there
   is not enough space for the disc's largest title plus a margin, the rip loop does nothing.
   The interface shows that the disc is waiting for space. This is the only backpressure
-  mechanism.
+  mechanism. The margin is a fixed 2 GiB, because the encoded output and the container
+  overhead are not known before the rip; it is not a configuration option.
 - If the disc cannot be read at all, the disc goes to `error` and the drive is not ejected,
   so the operator can retry.
 
@@ -829,13 +850,22 @@ overrides the file for one run.
 A missing TMDB API key does not prevent startup. The key is needed only when a disc has to
 be identified, and the interface reports the problem there.
 
+The MakeMKV key is optional as well. `makemkv_key` holds a key the operator entered, and it
+overrides the beta key the pipeline can fetch. When `makemkv_key` is empty, MakeMKV uses the
+key already in `settings.conf`, which may be a key the operator put there or a beta key a
+previous job fetched. If MakeMKV reports that the key is invalid or that the evaluation
+period has expired, the server fetches the current beta key from the MakeMKV forum, writes it
+to `settings.conf`, and retries the failed info or rip once. A fetch is not repeated more than
+once every five minutes, and a configured key is never replaced automatically. The forum is
+not contacted while the key in force is accepted.
+
 The web interface can read and write the file, but the running process keeps the
 configuration it started with. A saved change is reported as requiring a restart; there is
 no live reload.
 
-The editor never receives the TMDB API key. The API reports only whether a key is stored,
-and an empty field in the editor means that the stored key is kept. The other values are
-sent as they are.
+The editor never receives the TMDB or MakeMKV key. The API reports only whether a key is
+stored, and an empty field in the editor means that the stored key is kept. The other values
+are sent as they are.
 
 The example below describes a system installation with a NAS. A default installation, with
 no file at all, uses the paths beside the executable instead.
@@ -848,6 +878,7 @@ movies_root   = "/mnt/nas/movies"
 tv_root       = "/mnt/nas/tv"
 makemkvcon    = "/usr/bin/makemkvcon"
 makemkv_home  = "/var/lib/hanstheripper/makemkv"
+makemkv_key   = ""
 ffmpeg        = "/usr/bin/ffmpeg"
 ffprobe       = "/usr/bin/ffprobe"
 tmdb_api_key  = "..."
@@ -1042,10 +1073,16 @@ Recorded so that a later reader does not reopen a question whose reasoning is al
   one binary with the frontend embedded, and a cgo dependency would make that binary depend
   on a C toolchain and a matching system SQLite.
 
-- **The configuration editor never sees the TMDB API key.** Rejected: sending the key to the
-  browser for display. An empty field keeps the stored key, which is what an operator
-  expects from a password field, and the secret does not end up in a page that may be
-  screenshotted or cached.
+- **The configuration editor never sees the TMDB or MakeMKV key.** Rejected: sending the
+  keys to the browser for display. An empty field keeps the stored key, which is what an
+  operator expects from a password field, and the secret does not end up in a page that may
+  be screenshotted or cached.
+- **The MakeMKV beta key is fetched only after MakeMKV rejects the key.** Rejected: fetching
+  it before every job, as ARM does. A successful fetch is written to `settings.conf` and
+  reused, so the forum is contacted only when the key in force stops working. A key entered
+  in the configuration file overrides the beta key and is never replaced automatically;
+  the operator who entered it decides what it should be. Rejected: shipping a beta key in
+  the binary, which would be stale by the next month.
 - **The video format is a name from a table in the encoder.** Rejected: storing the codec,
   quality, speed, and height cap as separate fields. Those fields were a second copy of the
   format table, and keeping them in step with the flags the encoder emits was work with no

@@ -9,13 +9,16 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
+	"time"
 
 	"hanstheripper/internal/domain"
 	"hanstheripper/internal/execx"
 	"hanstheripper/internal/selection"
-	"hanstheripper/internal/stub"
 	"hanstheripper/internal/tool"
 )
 
@@ -50,7 +53,10 @@ type RipRequest struct {
 	// SourceFileName is recorded so that a rip can be verified against the
 	// title it was supposed to produce.
 	SourceFileName string
-	OutDir         string
+	// Duration is the length MakeMKV reported for the title. It is used to
+	// turn MakeMKV's unitless progress reports into a duration.
+	Duration time.Duration
+	OutDir   string
 	// Log receives the raw robot-mode output. It may be nil.
 	Log io.Writer
 	// Progress may be nil.
@@ -75,6 +81,9 @@ type Options struct {
 // New returns a Driver that runs opts.Binary. Construction cannot fail;
 // IsReady reports whether the binary can be used.
 func New(runner execx.Runner, opts Options) Driver {
+	if runner == nil {
+		runner = execx.ExecRunner{}
+	}
 	return &driver{runner: runner, opts: opts}
 }
 
@@ -127,6 +136,7 @@ func (d *driver) Info(ctx context.Context, dev string, log io.Writer) (domain.Di
 	}
 
 	var lines []string
+	var keyMessage string
 	exit, err := d.runner.Run(ctx, execx.Cmd{
 		Path: bin.Path,
 		Args: []string{"-r", "--minlength=0", "info", "dev:" + dev},
@@ -137,6 +147,9 @@ func (d *driver) Info(ctx context.Context, dev string, log io.Writer) (domain.Di
 			if log != nil {
 				log.Write(line)
 				log.Write([]byte("\n"))
+			}
+			if message, ok := keyProblemMessage(string(line)); ok && keyMessage == "" {
+				keyMessage = message
 			}
 		},
 		OnStderr: func(line []byte) {
@@ -150,12 +163,21 @@ func (d *driver) Info(ctx context.Context, dev string, log io.Writer) (domain.Di
 		return domain.DiscInfo{}, fmt.Errorf("makemkv: info %s: %w", dev, err)
 	}
 	if exit.Code != 0 {
+		if keyMessage != "" {
+			return domain.DiscInfo{}, fmt.Errorf("%w: %s", ErrKeyRejected, keyMessage)
+		}
 		return domain.DiscInfo{}, fmt.Errorf("makemkv: info %s: makemkvcon exited with status %d", dev, exit.Code)
 	}
 
 	info, err := ParseInfo(lines)
 	if err != nil {
 		return domain.DiscInfo{}, fmt.Errorf("makemkv: info %s: %w", dev, err)
+	}
+	if keyMessage != "" && len(info.Titles) == 0 {
+		// MakeMKV sometimes exits successfully while refusing to open the
+		// disc because the key is no longer valid. A title list with no titles
+		// and a key message is that case.
+		return domain.DiscInfo{}, fmt.Errorf("%w: %s", ErrKeyRejected, keyMessage)
 	}
 	return info, nil
 }
@@ -171,7 +193,142 @@ func homeEnv(home string) []string {
 }
 
 func (d *driver) Rip(ctx context.Context, req RipRequest) (RipResult, error) {
-	return RipResult{}, fmt.Errorf("makemkv: rip %s title %d: %w", req.Dev, req.TitleIndex, stub.ErrNotImplemented)
+	if req.Dev == "" {
+		return RipResult{}, fmt.Errorf("makemkv: rip: no device")
+	}
+	if req.OutDir == "" {
+		return RipResult{}, fmt.Errorf("makemkv: rip %s title %d: no output directory", req.Dev, req.TitleIndex)
+	}
+	bin, err := tool.Open("makemkvcon", d.opts.Binary)
+	if err != nil {
+		return RipResult{}, fmt.Errorf("makemkv: rip %s title %d: %w", req.Dev, req.TitleIndex, err)
+	}
+	if err := os.MkdirAll(req.OutDir, 0o755); err != nil {
+		return RipResult{}, fmt.Errorf("makemkv: rip %s title %d: %w", req.Dev, req.TitleIndex, err)
+	}
+
+	logf := func(line []byte) {
+		if req.Log == nil {
+			return
+		}
+		req.Log.Write(line)
+		req.Log.Write([]byte("\n"))
+	}
+
+	var keyMessage string
+	exit, err := d.runner.Run(ctx, execx.Cmd{
+		Path: bin.Path,
+		Args: []string{
+			"-r",
+			"--messages=-stdout",
+			"--progress=-same",
+			"--minlength=0",
+			"mkv",
+			"dev:" + req.Dev,
+			strconv.Itoa(req.TitleIndex),
+			req.OutDir,
+		},
+		Env: homeEnv(d.opts.Home),
+	}, execx.SinkFunc{
+		OnStdout: func(line []byte) {
+			logf(line)
+			if message, ok := keyProblemMessage(string(line)); ok && keyMessage == "" {
+				keyMessage = message
+			}
+			if req.Progress == nil {
+				return
+			}
+			if progress, ok := parseRipProgress(string(line), req.Duration); ok {
+				req.Progress(progress)
+			}
+		},
+		OnStderr: func(line []byte) {
+			logf(line)
+		},
+	})
+	if err != nil {
+		return RipResult{}, fmt.Errorf("makemkv: rip %s title %d: %w", req.Dev, req.TitleIndex, err)
+	}
+	if exit.Code != 0 {
+		if keyMessage != "" {
+			return RipResult{}, fmt.Errorf("%w: %s", ErrKeyRejected, keyMessage)
+		}
+		return RipResult{}, fmt.Errorf("makemkv: rip %s title %d: makemkvcon exited with status %d",
+			req.Dev, req.TitleIndex, exit.Code)
+	}
+
+	path, err := findRipOutput(req.OutDir)
+	if err != nil {
+		if keyMessage != "" {
+			return RipResult{}, fmt.Errorf("%w: %s", ErrKeyRejected, keyMessage)
+		}
+		return RipResult{}, fmt.Errorf("makemkv: rip %s title %d: %w", req.Dev, req.TitleIndex, err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return RipResult{}, fmt.Errorf("makemkv: rip %s title %d: %w", req.Dev, req.TitleIndex, err)
+	}
+	return RipResult{Path: path, SizeBytes: info.Size()}, nil
+}
+
+// parseRipProgress turns one PRGV record into a progress report. MakeMKV
+// reports current and total progress against a maximum; the total is the
+// overall progress and is the value the interface shows. The record has no
+// unit of time, so the fraction is scaled to the title duration MakeMKV
+// reported for the title.
+func parseRipProgress(line string, duration time.Duration) (domain.Progress, bool) {
+	if !strings.HasPrefix(line, "PRGV:") || duration <= 0 {
+		return domain.Progress{}, false
+	}
+	fields := strings.Split(strings.TrimPrefix(line, "PRGV:"), ",")
+	if len(fields) < 3 {
+		return domain.Progress{}, false
+	}
+	total, err := strconv.ParseInt(fields[1], 10, 64)
+	if err != nil {
+		return domain.Progress{}, false
+	}
+	maximum, err := strconv.ParseInt(fields[2], 10, 64)
+	if err != nil || maximum <= 0 {
+		return domain.Progress{}, false
+	}
+
+	fraction := float64(total) / float64(maximum)
+	if fraction < 0 {
+		fraction = 0
+	}
+	if fraction > 1 {
+		fraction = 1
+	}
+	return domain.Progress{
+		Done:  time.Duration(fraction * float64(duration)),
+		Total: duration,
+	}, true
+}
+
+// findRipOutput returns the one MKV file that MakeMKV wrote into the title's
+// own directory. The directory belongs to one title, so a second file is a
+// sign that something other than a normal rip happened.
+func findRipOutput(dir string) (string, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return "", err
+	}
+	var found []string
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.EqualFold(filepath.Ext(entry.Name()), ".mkv") {
+			continue
+		}
+		found = append(found, filepath.Join(dir, entry.Name()))
+	}
+	switch len(found) {
+	case 0:
+		return "", fmt.Errorf("makemkvcon wrote no MKV file into %s", dir)
+	case 1:
+		return found[0], nil
+	default:
+		return "", fmt.Errorf("makemkvcon wrote %d MKV files into %s", len(found), dir)
+	}
 }
 
 // SelectionRule builds the app_DefaultSelectionString value that is written
@@ -185,10 +342,4 @@ func SelectionRule(audioLangs, subtitleLangs []string) (string, error) {
 		return "", fmt.Errorf("makemkv: build selection rule: no audio languages are configured")
 	}
 	return selection.New(audioLangs, subtitleLangs).String(), nil
-}
-
-// WriteSettings writes settings.conf into opts.Home with the given selection
-// rule.
-func WriteSettings(opts Options, rule string) error {
-	return fmt.Errorf("makemkv: write settings.conf: %w", stub.ErrNotImplemented)
 }

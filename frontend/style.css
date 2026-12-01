@@ -992,6 +992,23 @@ p {
   overflow-wrap: anywhere;
 }
 
+.progress {
+  width: 100%;
+  min-width: 60px;
+  height: 4px;
+  margin-top: 4px;
+  overflow: hidden;
+  background: var(--surface-2);
+  border-radius: 999px;
+}
+
+.progress__bar {
+  height: 100%;
+  background: var(--accent);
+  border-radius: inherit;
+  transition: width 200ms linear;
+}
+
 /* --- mapping ------------------------------------------------------------- */
 
 .disc__actions {

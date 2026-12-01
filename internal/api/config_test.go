@@ -19,6 +19,7 @@ func runningConfig(t *testing.T) config.Config {
 	t.Helper()
 	cfg := config.Default()
 	cfg.TMDBAPIKey = "secret-key"
+	cfg.MakeMKVKey = "M-operator-key"
 	cfg.StagingDir = t.TempDir()
 	return cfg
 }
@@ -94,6 +95,12 @@ func TestGetConfigMasksSecret(t *testing.T) {
 	if got := data["tmdb_api_key_set"]; got != true {
 		t.Errorf("tmdb_api_key_set = %v, want true", got)
 	}
+	if got := data["makemkv_key"]; got != "" {
+		t.Errorf("makemkv_key = %v, want empty", got)
+	}
+	if got := data["makemkv_key_set"]; got != true {
+		t.Errorf("makemkv_key_set = %v, want true", got)
+	}
 	if got := body["restart_required"]; got != false {
 		t.Errorf("restart_required = %v, want false", got)
 	}
@@ -152,6 +159,7 @@ func TestPutConfigWritesAndKeepsStoredKey(t *testing.T) {
 	data["encode_workers"] = 4
 	data["audio_langs"] = []string{"eng"}
 	data["tmdb_api_key"] = ""
+	data["makemkv_key"] = ""
 
 	rec, response := do(t, handler, http.MethodPut, "/api/config", data)
 	if rec.Code != http.StatusOK {
@@ -174,8 +182,35 @@ func TestPutConfigWritesAndKeepsStoredKey(t *testing.T) {
 	if loaded.TMDBAPIKey != "secret-key" {
 		t.Errorf("tmdb key = %q, want the stored key to survive an empty field", loaded.TMDBAPIKey)
 	}
+	if loaded.MakeMKVKey != "M-operator-key" {
+		t.Errorf("makemkv key = %q, want the stored key to survive an empty field", loaded.MakeMKVKey)
+	}
 	if got := strings.Join(loaded.AudioLangs, ","); got != "eng" {
 		t.Errorf("audio_langs = %s, want eng", got)
+	}
+}
+
+func TestPutConfigAcceptsANewMakeMKVKey(t *testing.T) {
+	cfg := runningConfig(t)
+	path := filepath.Join(t.TempDir(), "hanstheripper.toml")
+	if err := config.WriteFile(path, cfg); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	handler := newHandler(t, cfg, path)
+
+	data := dataOf(t, getConfig(t, handler))
+	data["makemkv_key"] = "T-new-beta-key"
+	rec, _ := do(t, handler, http.MethodPut, "/api/config", data)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PUT = %d, body %s", rec.Code, rec.Body.String())
+	}
+
+	loaded, err := config.Load(path)
+	if err != nil {
+		t.Fatalf("reload config: %v", err)
+	}
+	if loaded.MakeMKVKey != "T-new-beta-key" {
+		t.Errorf("makemkv key = %q, want the entered key", loaded.MakeMKVKey)
 	}
 }
 

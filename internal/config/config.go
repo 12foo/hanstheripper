@@ -78,6 +78,11 @@ type Config struct {
 	FFmpeg      string `toml:"ffmpeg"`
 	FFprobe     string `toml:"ffprobe"`
 	TMDBAPIKey  string `toml:"tmdb_api_key"`
+	// MakeMKVKey is the operator's MakeMKV activation key. It overrides the
+	// beta key that the pipeline fetches from the MakeMKV forum when MakeMKV
+	// rejects the stored key. An empty value leaves whatever key is already in
+	// settings.conf in place, so a fetched beta key survives a restart.
+	MakeMKVKey string `toml:"makemkv_key"`
 
 	// Behaviour.
 	MinTitleSeconds int  `toml:"min_title_seconds"`
@@ -177,6 +182,7 @@ func (c *Config) Normalize() {
 	c.MakeMKVHome = strings.TrimSpace(c.MakeMKVHome)
 	c.FFmpeg = strings.TrimSpace(c.FFmpeg)
 	c.FFprobe = strings.TrimSpace(c.FFprobe)
+	c.MakeMKVKey = strings.TrimSpace(c.MakeMKVKey)
 
 	c.AudioLangs = lang.CanonicalAll(c.AudioLangs)
 	c.SubtitleLangs = lang.CanonicalAll(c.SubtitleLangs)
@@ -227,6 +233,9 @@ func (c Config) Validate() error {
 
 	if c.MinTitleSeconds <= 0 {
 		add("min_title_seconds must be greater than zero")
+	}
+	if c.MakeMKVKey != "" && strings.ContainsAny(c.MakeMKVKey, "\r\n") {
+		add("makemkv_key must not contain a line break")
 	}
 	if c.EncodeWorkers < 1 {
 		add("encode_workers must be at least 1")

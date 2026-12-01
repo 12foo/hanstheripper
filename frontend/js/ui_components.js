@@ -130,6 +130,27 @@ export const Badge = {
   },
 };
 
+// ProgressBar shows the fraction of a rip or encode that is done. The value is
+// a hint from the event stream; the title row is what the state badge shows.
+export const ProgressBar = {
+  view: ({ attrs }) => {
+    const fraction = Math.max(0, Math.min(1, attrs.fraction || 0));
+    const percent = Math.round(fraction * 100);
+
+    return m(
+      'div',
+      {
+        class: 'progress',
+        role: 'progressbar',
+        'aria-valuemin': 0,
+        'aria-valuemax': 100,
+        'aria-valuenow': percent,
+      },
+      m('div', { class: 'progress__bar', style: { width: `${percent}%` } }),
+    );
+  },
+};
+
 // --- form fields ---------------------------------------------------------
 
 export const Field = {
@@ -494,6 +515,7 @@ export const TrackChips = {
 export const TitleTable = {
   view: ({ attrs }) => {
     const titles = attrs.titles || [];
+    const progress = attrs.progress || {};
     if (titles.length === 0) {
       return m('p', { class: 'muted' }, t('titles.empty'));
     }
@@ -508,6 +530,8 @@ export const TitleTable = {
             m('th', { class: 'table__number' }, t('titles.chapters')),
             m('th', {}, t('titles.tracks')),
             m('th', {}, t('titles.role')),
+            m('th', {}, t('titles.state')),
+            m('th', {}, t('titles.progress')),
           ]),
         ]),
         m(
@@ -533,6 +557,12 @@ export const TitleTable = {
                 m('td', { class: 'table__number' }, String(title.chapters || 0)),
                 m('td', {}, m(TrackChips, { tracks: title.tracks })),
                 m('td', {}, m(Badge, { kind: title.role === 'unknown' ? 'warning' : 'neutral' }, roleText(title))),
+                m('td', {}, titleState(title)),
+                m('td', {}, [
+                  progress[title.id]
+                    ? m(ProgressBar, { fraction: progress[title.id].fraction })
+                    : null,
+                ]),
               ],
             ),
           ),
@@ -541,6 +571,49 @@ export const TitleTable = {
     ]);
   },
 };
+
+// titleState names where a produced title stands in the two state machines.
+// An ignored title has no state worth showing: the role already says that it
+// is never ripped. A published title is shown by the publish state, because
+// that is the one the operator waits for.
+function titleState(title) {
+  if (title.role === 'ignore' || title.role === 'unknown') return null;
+
+  const state = publicationState(title) || ripState(title);
+  return m(Badge, { kind: state.kind, title: title.rip_error || undefined }, t(state.key));
+}
+
+function publicationState(title) {
+  switch (title.pub_state) {
+    case 'published':
+      return { key: 'pub.state.published', kind: 'success' };
+    case 'failed':
+      return { key: 'pub.state.failed', kind: 'danger' };
+    case 'publishing':
+      return { key: 'pub.state.publishing', kind: 'info' };
+    case 'encoding':
+      return { key: 'pub.state.encoding', kind: 'info' };
+    case 'encoded':
+      return { key: 'pub.state.encoded', kind: 'info' };
+    default:
+      return null;
+  }
+}
+
+function ripState(title) {
+  switch (title.rip_state) {
+    case 'ripping':
+      return { key: 'rip.state.ripping', kind: 'info' };
+    case 'ripped':
+      return { key: 'rip.state.ripped', kind: 'info' };
+    case 'failed':
+      return { key: 'rip.state.failed', kind: 'danger' };
+    case 'skipped':
+      return { key: 'rip.state.skipped', kind: 'muted' };
+    default:
+      return { key: 'rip.state.pending', kind: 'neutral' };
+  }
+}
 
 // roleText names what a title is used for. An episode carries its number,
 // because "Episode" alone does not say which one.
@@ -580,7 +653,7 @@ export const DiscCard = {
         ]),
       ]),
       children || null,
-      attrs.hideTitles ? null : m(TitleTable, { titles: disc.titles }),
+      attrs.hideTitles ? null : m(TitleTable, { titles: disc.titles, progress: attrs.progress }),
     ]);
   },
 };

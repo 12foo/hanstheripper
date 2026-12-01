@@ -55,6 +55,8 @@ type titleData struct {
 	Episode        int         `json:"episode,omitempty"`
 	EpisodeTitle   string      `json:"episode_title,omitempty"`
 	RipState       string      `json:"rip_state"`
+	RipError       string      `json:"rip_error,omitempty"`
+	RipLogPath     string      `json:"rip_log_path,omitempty"`
 	PubState       string      `json:"pub_state"`
 	OutPath        string      `json:"out_path,omitempty"`
 	PublishedPath  string      `json:"published_path,omitempty"`
@@ -124,6 +126,8 @@ func titleToData(title domain.Title, cfg config.Config) titleData {
 		Episode:        title.Episode,
 		EpisodeTitle:   title.EpisodeTitle,
 		RipState:       string(title.Rip),
+		RipError:       title.RipError,
+		RipLogPath:     title.RipLogPath,
 		PubState:       string(title.Pub),
 		OutPath:        title.OutPath,
 		PublishedPath:  title.PublishedPath,

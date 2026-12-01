@@ -96,6 +96,22 @@ whether the rule keeps it, and a disc whose produced titles would be ripped with
 stays in review with the reason `stream_selection` until the language list covers it. No
 screen asks the operator to choose streams.
 
-The metadata lookup, the rip, encode, and publish stages, the split, remap, eject, and delete
+A mapped disc is ripped. Before the first title of a disc, the rip worker writes the selection
+rule into the MakeMKV settings file under `makemkv_home`, runs the info pass again and resolves
+the title index by source file name, because the index from the scan is not stable. Each title
+is ripped into its own directory, verified with ffprobe against the duration MakeMKV reported,
+and recorded. A failure is retried up to three times before the title becomes `failed`. The rip
+loop stops claiming when the staging filesystem has no room for the largest remaining title
+plus a margin, and ejects the disc once no title is left pending or ripping. Startup recovery
+puts a rip that a shutdown interrupted back to pending.
+
+The MakeMKV key is managed. A `makemkv_key` entered in the configuration is written to
+`settings.conf` and overrides the beta key. Without one, the server fetches the current beta
+key from the MakeMKV forum when MakeMKV rejects the stored key or reports an expired
+evaluation period, writes it to `settings.conf`, and retries the failed info or rip once. The
+fetched key stays in `settings.conf`, so later jobs do not fetch it again; fetches are limited
+to one every five minutes.
+
+The metadata lookup, the encode and publish stages, the split, remap, delete, and manual eject
 actions, and the notes field are not written yet. Their workers claim nothing and their
 endpoints answer 501.

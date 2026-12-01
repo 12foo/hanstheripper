@@ -29,6 +29,10 @@ const state = {
   error: null,
   drive: null,
   discs: [],
+  // progress is keyed by title id and filled from the event stream. It is
+  // only a hint; the title row's state is the truth and remains after the
+  // progress event has been forgotten.
+  progress: {},
 };
 
 function refresh() {
@@ -53,15 +57,29 @@ function refresh() {
 
 let unsubscribe = null;
 
-// watch opens the event stream once. Every event means "the state you are
-// showing may be stale", so the reaction is always the same: reload.
+// watch opens the event stream once. Every state event means "the state you
+// are showing may be stale", so the reaction is always the same: reload. A
+// progress event is not a state change, so it updates the one row it names
+// and redraws without a request.
 function watch() {
   if (unsubscribe) return;
   unsubscribe = api.events({
     scan_changed: refresh,
     disc_changed: refresh,
-    title_changed: refresh,
+    title_changed: titleChanged,
+    progress: progressChanged,
   });
+}
+
+function titleChanged(event) {
+  if (event && event.title_id) delete state.progress[event.title_id];
+  refresh();
+}
+
+function progressChanged(event) {
+  if (!event || !event.title_id || !event.progress) return;
+  state.progress[event.title_id] = event.progress;
+  m.redraw();
 }
 
 function scan() {
@@ -155,7 +173,7 @@ function discList(discs) {
   return m(
     'div',
     { class: 'stack' },
-    discs.map((disc) => m(DiscCard, { key: disc.id, disc })),
+    discs.map((disc) => m(DiscCard, { key: disc.id, disc, progress: state.progress })),
   );
 }
 

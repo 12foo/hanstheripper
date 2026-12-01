@@ -20,8 +20,8 @@ import (
 
 // configData is the configuration as the editor sees it. Durations are
 // strings ("6h") because that is how they are written in the file, and the
-// TMDB API key is never sent to the browser: the editor gets a boolean
-// instead and an empty field means "keep the stored key".
+// TMDB and MakeMKV keys are never sent to the browser: the editor gets a
+// boolean instead and an empty field means "keep the stored key".
 type configData struct {
 	DBPath     string `json:"db_path"`
 	StagingDir string `json:"staging_dir"`
@@ -35,6 +35,8 @@ type configData struct {
 	FFprobe     string `json:"ffprobe"`
 	TMDBAPIKey  string `json:"tmdb_api_key"`
 	TMDBKeySet  bool   `json:"tmdb_api_key_set"`
+	MakeMKVKey  string `json:"makemkv_key"`
+	MakeMKVSet  bool   `json:"makemkv_key_set"`
 
 	MinTitleSeconds int  `json:"min_title_seconds"`
 	EncodeWorkers   int  `json:"encode_workers"`
@@ -233,6 +235,16 @@ func (s *server) putConfig(w http.ResponseWriter, r *http.Request) {
 			cfg.TMDBAPIKey = current.TMDBAPIKey
 		}
 	}
+	if cfg.MakeMKVKey == "" {
+		// The MakeMKV key follows the same rule: an empty field keeps the
+		// stored key, and the beta key that a rip fetched is not in this file
+		// at all.
+		if stored, err := config.Load(s.opts.ConfigPath); err == nil {
+			cfg.MakeMKVKey = stored.MakeMKVKey
+		} else {
+			cfg.MakeMKVKey = current.MakeMKVKey
+		}
+	}
 
 	cfg.Normalize()
 	if len(problems) == 0 {
@@ -357,6 +369,8 @@ func configToData(c config.Config) configData {
 		FFprobe:         c.FFprobe,
 		TMDBAPIKey:      "",
 		TMDBKeySet:      c.TMDBAPIKey != "",
+		MakeMKVKey:      "",
+		MakeMKVSet:      c.MakeMKVKey != "",
 		MinTitleSeconds: c.MinTitleSeconds,
 		EncodeWorkers:   c.EncodeWorkers,
 		RipAllStreams:   c.RipAllStreams,
@@ -393,6 +407,7 @@ func (d configData) toConfig() (config.Config, []string) {
 		FFmpeg:          d.FFmpeg,
 		FFprobe:         d.FFprobe,
 		TMDBAPIKey:      d.TMDBAPIKey,
+		MakeMKVKey:      d.MakeMKVKey,
 		MinTitleSeconds: d.MinTitleSeconds,
 		EncodeWorkers:   d.EncodeWorkers,
 		RipAllStreams:   d.RipAllStreams,

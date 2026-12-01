@@ -65,20 +65,39 @@ func (w *analyzer) Run(ctx context.Context) error {
 }
 
 func (w *analyzer) scan(ctx context.Context) error {
-	w.app.setScanRunning()
-	defer w.app.setScanFinished()
-
 	cfg := w.app.Config()
 	drv := w.app.deps.Drive
 	if drv == nil {
+		w.app.setScanRunning()
+		defer w.app.setScanFinished()
 		return w.app.scanFailed(fmt.Errorf("no drive is configured"))
 	}
+
+	// Analysis mounts the disc and runs MakeMKV. A rip does both as well, so
+	// the two must not overlap. The token is held for the whole scan, including
+	// the mount that is only needed for hashing.
+	//
+	// A scan that arrives while a rip is running is dropped rather than queued.
+	// The disc being ripped has already been scanned and cannot change while it
+	// stays in the drive, so waiting for the rip would only delay the scan until
+	// it could say nothing new. A scan that is already running when the rip
+	// starts still holds the token, and the rip waits for it.
+	if !w.app.tryAcquireDrive() {
+		w.app.log.Info("scan skipped",
+			"device", drv.Device(), "reason", "the drive is busy with a rip")
+		return nil
+	}
+	defer w.app.releaseDrive()
+
+	w.app.setScanRunning()
+	defer w.app.setScanFinished()
 
 	present, err := drv.Present(ctx)
 	if err != nil {
 		return w.app.scanFailed(err)
 	}
 	if !present {
+		w.app.clearCurrentDisc()
 		return w.app.scanFailed(fmt.Errorf("no disc in %s", drv.Device()))
 	}
 
@@ -98,15 +117,19 @@ func (w *analyzer) scan(ctx context.Context) error {
 		return w.app.scanFailed(mountErr)
 	}
 
-	infoCtx, cancelInfo := context.WithTimeout(ctx, cfg.InfoTimeout)
-	defer cancelInfo()
-
 	logFile, logPath := openAnalyzeLog(cfg.StagingDir, ident.hash)
 	if logFile != nil {
 		defer logFile.Close()
 	}
 
-	info, err := w.app.MakeMKV().Info(infoCtx, drv.Device(), logFile)
+	// The selection rule and the configured key belong in settings.conf before
+	// MakeMKV runs. With no configured key, an existing key, including a beta
+	// key fetched earlier, is left as it is.
+	if err := writeMakeMKVSettings(cfg, cfg.MakeMKVKey); err != nil {
+		return w.app.scanFailed(fmt.Errorf("write the MakeMKV settings: %w", err))
+	}
+
+	info, err := infoWithKeyRefresh(ctx, w.app, cfg, drv.Device(), logFile, cfg.InfoTimeout)
 	if err != nil {
 		return w.app.scanFailed(fmt.Errorf("read title list: %w", err))
 	}
@@ -150,6 +173,10 @@ func (w *analyzer) scan(ctx context.Context) error {
 	if err != nil {
 		return w.app.scanFailed(err)
 	}
+	// The rip worker works only on the disc that is actually in the drive.
+	// A known disc inserted again is current too: its earlier rips may still
+	// be unfinished.
+	w.app.setCurrentDisc(disc.ID)
 	if !created {
 		// The disc content is already known. Its titles and their work are
 		// kept as they are; only the label and the last-seen time were

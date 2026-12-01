@@ -141,6 +141,9 @@ type Options struct {
 // NewProber returns a Prober that runs opts.Binary, which must be ffprobe.
 // Construction cannot fail; IsReady reports whether the binary can be used.
 func NewProber(runner execx.Runner, opts Options) Prober {
+	if runner == nil {
+		runner = execx.ExecRunner{}
+	}
 	return &prober{runner: runner, opts: opts}
 }
 
@@ -167,10 +170,6 @@ func (p *prober) Version(ctx context.Context) (string, error) {
 		return "", err
 	}
 	return bin.Version(ctx, "-version")
-}
-
-func (p *prober) Probe(ctx context.Context, path string) (domain.Media, error) {
-	return domain.Media{}, fmt.Errorf("ffprobe: %s: %w", path, stub.ErrNotImplemented)
 }
 
 type encoder struct {

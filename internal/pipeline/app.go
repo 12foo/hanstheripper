@@ -66,6 +66,10 @@ type Deps struct {
 	// BuildDrivers constructs the set for a new configuration. When it is
 	// nil, Reload keeps the current drivers.
 	BuildDrivers func(config.Config) Drivers
+	// FetchBetaKey obtains the current MakeMKV beta key. It is a field so that
+	// tests can supply a fixed key without reaching the network; a nil value
+	// uses makemkv.FetchBetaKey with the forum URL.
+	FetchBetaKey func(context.Context) (string, error)
 }
 
 // App owns the workers, the reloadable configuration, and the wake signal.
@@ -79,6 +83,16 @@ type App struct {
 	reloading bool
 	wake      chan struct{}
 	workerErr chan error
+	fetchKey  func(context.Context) (string, error)
+	keyMu     sync.Mutex
+	keyTried  time.Time
+
+	// driveToken serializes every operation that opens the optical drive. A
+	// mount for hashing and MakeMKV's direct access must never overlap, and a
+	// rip must not be redirected by a scan that discovers a different disc
+	// halfway through. The token is a channel rather than a mutex so that a
+	// waiting worker can give up when the process is shutting down.
+	driveToken chan struct{}
 
 	reloadMu sync.Mutex
 	workerMu sync.Mutex
@@ -89,6 +103,9 @@ type App struct {
 	scanMu        sync.Mutex
 	scanRequested bool
 	scanStatus    ScanStatus
+
+	currentMu     sync.Mutex
+	currentDiscID string
 }
 
 // ScanStatus is the state of the drive scan, as the interface shows it. Only
@@ -119,13 +136,22 @@ func NewApp(deps Deps) *App {
 	if deps.Bus == nil {
 		deps.Bus = event.New()
 	}
-	return &App{
+	app := &App{
 		deps:      deps,
 		log:       deps.Logger,
 		drivers:   deps.Drivers,
 		wake:      make(chan struct{}),
 		workerErr: make(chan error, 1),
+		fetchKey:  deps.FetchBetaKey,
 	}
+	if app.fetchKey == nil {
+		app.fetchKey = func(ctx context.Context) (string, error) {
+			return makemkv.FetchBetaKey(ctx, makemkv.BetaKeyURL)
+		}
+	}
+	app.driveToken = make(chan struct{}, 1)
+	app.driveToken <- struct{}{}
+	return app
 }
 
 // Config returns a snapshot of the configuration currently in force.
@@ -305,6 +331,60 @@ func (a *App) publishScanState() {
 	a.deps.Bus.Publish(event.Event{Type: event.ScanChanged, At: time.Now()})
 }
 
+// acquireDrive takes the exclusive right to open the optical drive. It
+// reports false when ctx ended before the drive became free.
+func (a *App) acquireDrive(ctx context.Context) bool {
+	select {
+	case <-ctx.Done():
+		return false
+	case <-a.driveToken:
+		return true
+	}
+}
+
+// tryAcquireDrive takes the drive only when it is free. The analyzer uses it
+// so that a scan request that arrives while a rip is running is dropped
+// instead of waiting for the rip. A disc that is being ripped has already
+// been scanned and cannot change while it stays in the drive.
+func (a *App) tryAcquireDrive() bool {
+	select {
+	case <-a.driveToken:
+		return true
+	default:
+		return false
+	}
+}
+
+func (a *App) releaseDrive() {
+	a.driveToken <- struct{}{}
+}
+
+// setCurrentDisc records the disc that analysis found in the drive. The rip
+// worker works only on this disc; a disc that is not in the drive cannot be
+// ripped, and the row may still have pending work from an earlier insertion.
+func (a *App) setCurrentDisc(discID string) {
+	a.currentMu.Lock()
+	a.currentDiscID = discID
+	a.currentMu.Unlock()
+	a.deps.Bus.Publish(event.Event{Type: event.DiscChanged, DiscID: discID, At: time.Now()})
+}
+
+func (a *App) currentDisc() string {
+	a.currentMu.Lock()
+	defer a.currentMu.Unlock()
+	return a.currentDiscID
+}
+
+func (a *App) clearCurrentDisc() {
+	a.currentMu.Lock()
+	discID := a.currentDiscID
+	a.currentDiscID = ""
+	a.currentMu.Unlock()
+	if discID != "" {
+		a.deps.Bus.Publish(event.Event{Type: event.DiscChanged, DiscID: discID, At: time.Now()})
+	}
+}
+
 // Wake releases every worker that is waiting for a state change. It is called
 // after every database transition. Calling it spuriously is harmless.
 func (a *App) Wake() {
@@ -317,6 +397,13 @@ func (a *App) Wake() {
 // wait blocks until Wake is called or ctx ends. It reports whether the worker
 // should continue.
 func (a *App) wait(ctx context.Context) bool {
+	return a.waitFor(ctx, nil)
+}
+
+// waitFor is wait with an optional ticker. The ticker is the fallback for a
+// row that was changed outside this process or that a crash left behind; the
+// wake signal is the normal path and is immediate.
+func (a *App) waitFor(ctx context.Context, tick <-chan time.Time) bool {
 	a.mu.Lock()
 	wake := a.wake
 	a.mu.Unlock()
@@ -325,6 +412,8 @@ func (a *App) wait(ctx context.Context) bool {
 	case <-ctx.Done():
 		return false
 	case <-wake:
+		return true
+	case <-tick:
 		return true
 	}
 }
@@ -348,6 +437,24 @@ func (a *App) Run(ctx context.Context) error {
 	a.workerMu.Lock()
 	a.parent = ctx
 	a.workerMu.Unlock()
+
+	// A shutdown or a crash can leave rows in a running state. Recovery runs
+	// once, before any worker claims work, so that the attempt limits continue
+	// to apply and no title stays stuck in a state no worker will touch.
+	if a.deps.Store != nil {
+		report, err := a.deps.Store.RecoverInFlight(ctx)
+		if err != nil {
+			a.reloadMu.Unlock()
+			return fmt.Errorf("startup recovery: %w", err)
+		}
+		if report.RipsReset > 0 || report.EncodesReset > 0 || report.PublishesResumed > 0 {
+			a.log.Info("recovered in-flight work",
+				"rips_reset", report.RipsReset,
+				"encodes_reset", report.EncodesReset,
+				"publishes_resumed", report.PublishesResumed)
+		}
+	}
+
 	a.startWorkers(ctx)
 	a.reloadMu.Unlock()
 

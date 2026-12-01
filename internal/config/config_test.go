@@ -76,6 +76,7 @@ func TestDefaultPathsAreBesideExecutable(t *testing.T) {
 func TestLoadRoundTrip(t *testing.T) {
 	want := Default()
 	want.TMDBAPIKey = "abc123"
+	want.MakeMKVKey = "M-operator-key"
 	want.EncodeWorkers = 3
 	want.RipAllStreams = true
 	want.MinTitleSeconds = 900
@@ -142,6 +143,7 @@ func TestLoadReportsEveryProblem(t *testing.T) {
 	path := writeFile(t, `
 db_path      = ""
 tmdb_api_key = ""
+makemkv_key = "key\nother"
 encode_workers = 0
 min_title_seconds = 0
 probe_timeout = "0s"
@@ -173,6 +175,7 @@ default  = true
 	}
 	for _, want := range []string{
 		"db_path must not be empty",
+		"makemkv_key must not contain a line break",
 		"encode_workers must be at least 1",
 		"min_title_seconds",
 		"probe_timeout",

@@ -172,12 +172,6 @@ type RecoveryReport struct {
 	PublishesResumed int
 }
 
-// ClaimRip claims the oldest pending title of discID that has a non-ignore
-// role. It returns nil, nil when there is nothing to claim.
-func (db *DB) ClaimRip(ctx context.Context, discID string) (*domain.Title, error) {
-	return nil, notImplemented("claim rip")
-}
-
 // ClaimEncode claims the oldest title whose rip is finished and whose publish
 // state is pending.
 func (db *DB) ClaimEncode(ctx context.Context) (*domain.Title, error) {
@@ -188,16 +182,6 @@ func (db *DB) ClaimEncode(ctx context.Context) (*domain.Title, error) {
 // publish state is pending.
 func (db *DB) ClaimPublish(ctx context.Context) (*domain.Title, error) {
 	return nil, notImplemented("claim publish")
-}
-
-// SetRipped records a finished rip and the ffprobe result that verified it.
-func (db *DB) SetRipped(ctx context.Context, titleID int64, path string, media domain.Media) error {
-	return notImplemented("set ripped")
-}
-
-// SetRipFailed records a failed rip and the log that explains it.
-func (db *DB) SetRipFailed(ctx context.Context, titleID int64, message, logPath string) error {
-	return notImplemented("set rip failed")
 }
 
 // SetEncoded records a finished encode and the ffprobe result that verified
@@ -237,8 +221,61 @@ func (db *DB) SetDiscState(ctx context.Context, discID string, state domain.Disc
 // RecoverInFlight puts rows that were left in a running state by a shutdown
 // or a crash back into a claimable state. It runs once at startup, before any
 // worker starts.
+//
+// A title in publishing is not reset here. The rename that makes it visible
+// may already have happened, and the publish stage is the only place that can
+// tell a half-finished copy from a finished one. The count is reported so the
+// publisher can resume those rows when it exists.
 func (db *DB) RecoverInFlight(ctx context.Context) (RecoveryReport, error) {
-	return RecoveryReport{}, notImplemented("recover in-flight work")
+	var report RecoveryReport
+
+	tx, err := db.sql.BeginTx(ctx, nil)
+	if err != nil {
+		return report, fmt.Errorf("store: recover in-flight work: %w", err)
+	}
+	defer tx.Rollback()
+
+	discs, err := affectedDiscs(ctx, tx, `rip_state = 'ripping' OR pub_state = 'encoding'`)
+	if err != nil {
+		return report, err
+	}
+
+	timestamp := now()
+	result, err := tx.ExecContext(ctx, `
+		UPDATE titles SET rip_state = 'pending', rip_error = NULL, updated_at = ?
+		WHERE rip_state = 'ripping'`, timestamp)
+	if err != nil {
+		return report, fmt.Errorf("store: recover in-flight work: %w", err)
+	}
+	if report.RipsReset, err = rowsAffected(result); err != nil {
+		return report, err
+	}
+
+	result, err = tx.ExecContext(ctx, `
+		UPDATE titles SET pub_state = 'pending', pub_error = NULL, updated_at = ?
+		WHERE pub_state = 'encoding'`, timestamp)
+	if err != nil {
+		return report, fmt.Errorf("store: recover in-flight work: %w", err)
+	}
+	if report.EncodesReset, err = rowsAffected(result); err != nil {
+		return report, err
+	}
+
+	if err := tx.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM titles WHERE pub_state = 'publishing'`).Scan(&report.PublishesResumed); err != nil {
+		return report, fmt.Errorf("store: recover in-flight work: %w", err)
+	}
+
+	for _, discID := range discs {
+		if err := recomputeDiscState(ctx, tx, discID); err != nil {
+			return report, fmt.Errorf("store: recover in-flight work: %w", err)
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return report, fmt.Errorf("store: recover in-flight work: %w", err)
+	}
+	return report, nil
 }
 
 func notImplemented(what string) error {

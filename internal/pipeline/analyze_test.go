@@ -85,6 +85,7 @@ func testScanApp(t *testing.T, drivers Drivers, drv *fakeDrive) (*App, *store.DB
 	cfg := config.Default()
 	cfg.DBPath = filepath.Join(t.TempDir(), "test.db")
 	cfg.StagingDir = filepath.Join(t.TempDir(), "staging")
+	cfg.MakeMKVHome = filepath.Join(t.TempDir(), "makemkv")
 	cfg.TMDBAPIKey = "key"
 
 	db, err := store.Open(cfg.DBPath)
@@ -248,6 +249,36 @@ func TestAnalyzerReportsNoDisc(t *testing.T) {
 	status := app.ScanStatus()
 	if status.Error == "" {
 		t.Fatal("the scan of a non-video directory reported no error")
+	}
+}
+
+func TestAnalyzerSkipsAScanWhileTheDriveIsBusy(t *testing.T) {
+	root := writeDiscTree(t)
+	app, db, _ := testScanApp(t, Drivers{MakeMKV: fakeMakeMKV{}}, &fakeDrive{root: root})
+
+	// A rip holds the drive token for as long as MakeMKV reads the disc. A
+	// scan requested then has nothing new to learn, so it is dropped instead
+	// of waiting for the rip.
+	ctx := context.Background()
+	if !app.acquireDrive(ctx) {
+		t.Fatal("the test could not take the drive")
+	}
+	defer app.releaseDrive()
+
+	if err := newAnalyzer(app).scan(ctx); err != nil {
+		t.Fatalf("scan: %v", err)
+	}
+
+	status := app.ScanStatus()
+	if status.Running || !status.FinishedAt.IsZero() || status.Error != "" {
+		t.Errorf("the skipped scan changed the status: %+v", status)
+	}
+	discs, err := db.ListDiscs(ctx, "")
+	if err != nil {
+		t.Fatalf("ListDiscs: %v", err)
+	}
+	if len(discs) != 0 {
+		t.Fatalf("the skipped scan recorded %d discs", len(discs))
 	}
 }
 

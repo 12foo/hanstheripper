@@ -268,6 +268,24 @@ export function ConfigEditor() {
           mono: true,
           hint: t('field.makemkvHome.hint'),
         }),
+        m(
+          Field,
+          {
+            id: 'makemkv_key',
+            label: t('field.makemkvKey.label'),
+            hint: config.makemkv_key_set ? t('field.makemkvKey.hintSet') : t('field.makemkvKey.hintMissing'),
+          },
+          m(TextInput, {
+            id: 'makemkv_key',
+            type: 'password',
+            autocomplete: 'new-password',
+            value: config.makemkv_key,
+            placeholder: config.makemkv_key_set
+              ? t('field.makemkvKey.placeholderSet')
+              : t('field.makemkvKey.placeholderMissing'),
+            oninput: (value) => update({ makemkv_key: value }),
+          }),
+        ),
         textField('ffmpeg', 'ffmpeg', { mono: true }),
         textField('ffprobe', 'ffprobe', { mono: true }),
         m(

@@ -392,3 +392,85 @@ func TestDeleteUnknownDisc(t *testing.T) {
 		t.Fatalf("status = %d, want 404", rec.Code)
 	}
 }
+
+func TestResetDiscRemovesTheWorkingFilesAndTheMapping(t *testing.T) {
+	handler, db, cfg := actionTestServer(t)
+	discID, ids := saveActionDisc(t, db, cfg, "disc-1")
+
+	staging := filepath.Join(cfg.StagingDir, discID, "out")
+	if err := os.MkdirAll(staging, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(staging, "1.log"), []byte("log"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	rec, _ := do(t, handler, http.MethodPost, "/api/discs/"+discID+"/reset", nil)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("status = %d, want 204: %s", rec.Code, rec.Body.String())
+	}
+
+	disc, err := db.Disc(context.Background(), discID)
+	if err != nil {
+		t.Fatalf("Disc: %v", err)
+	}
+	if disc.State != domain.DiscNeedsInfo || disc.Reason != domain.ReasonMapping {
+		t.Errorf("state = %s/%s, want needs_info/mapping", disc.State, disc.Reason)
+	}
+	if disc.Kind != domain.KindUnknown || disc.Title != "" {
+		t.Errorf("the mapping survived: %+v", disc)
+	}
+
+	title, err := db.Title(context.Background(), ids[0])
+	if err != nil {
+		t.Fatalf("Title: %v", err)
+	}
+	if title.Role != domain.RoleUnknown || title.Rip != domain.RipPending || title.Pub != domain.PubPending {
+		t.Errorf("title = %+v, want the scanned state", title)
+	}
+	if _, err := os.Stat(filepath.Join(cfg.StagingDir, discID)); !os.IsNotExist(err) {
+		t.Fatalf("the staging directory still exists: %v", err)
+	}
+}
+
+func TestResetDiscRefusesWithoutAMapping(t *testing.T) {
+	handler, db, _ := actionTestServer(t)
+
+	disc := domain.Disc{
+		ID:         "disc-1",
+		Format:     domain.FormatDVD,
+		Label:      "TESTDISC",
+		State:      domain.DiscNeedsInfo,
+		Reason:     domain.ReasonMapping,
+		Kind:       domain.KindUnknown,
+		LastSeenAt: time.Now().UTC(),
+	}
+	titles := []domain.Title{{
+		SourceFileName: "C1",
+		Duration:       time.Hour,
+		SizeBytes:      100,
+		Role:           domain.RoleUnknown,
+		Rip:            domain.RipPending,
+		Pub:            domain.PubPending,
+	}}
+	if _, err := db.SaveScan(context.Background(), disc, titles); err != nil {
+		t.Fatalf("SaveScan: %v", err)
+	}
+
+	rec, body := do(t, handler, http.MethodPost, "/api/discs/"+disc.ID+"/reset", nil)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("status = %d, want 409: %s", rec.Code, rec.Body.String())
+	}
+	if body["error"] == nil {
+		t.Errorf("body = %#v, want a message", body)
+	}
+}
+
+func TestResetUnknownDisc(t *testing.T) {
+	handler, _, _ := actionTestServer(t)
+
+	rec, _ := do(t, handler, http.MethodPost, "/api/discs/does-not-exist/reset", nil)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404", rec.Code)
+	}
+}

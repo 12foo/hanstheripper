@@ -124,3 +124,26 @@ func TestPruneDoneDiscsRemovesMetadataWithThePrunedDisc(t *testing.T) {
 		t.Fatalf("metadata of the pruned disc remained: %d shows, %d seasons", shows, seasons)
 	}
 }
+
+func TestResetDiscRemovesTheMetadataOfItsMapping(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+
+	showID := saveShowWithSeason(t, db, 500, "A Show", 1)
+	saveDiscWithShow(t, db, "disc-1", showID)
+
+	if err := db.ResetDisc(ctx, "disc-1"); err != nil {
+		t.Fatalf("ResetDisc: %v", err)
+	}
+	if shows, seasons := metadataCounts(t, db); shows != 0 || seasons != 0 {
+		t.Fatalf("metadata of the reset disc remained: %d shows, %d seasons", shows, seasons)
+	}
+
+	disc, err := db.Disc(ctx, "disc-1")
+	if err != nil {
+		t.Fatalf("Disc: %v", err)
+	}
+	if disc.ShowID != 0 {
+		t.Errorf("show id = %d, want it cleared", disc.ShowID)
+	}
+}

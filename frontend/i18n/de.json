@@ -113,6 +113,8 @@
   "discs.title": "Discs",
   "discs.description": "Discs, die noch nicht fertig sind. Fertige Discs wandern in den Verlauf.",
   "discs.retry": "Fehlgeschlagene Titel wiederholen",
+  "discs.reset": "Disc zurücksetzen",
+  "discs.confirmReset": "Arbeitsdateien löschen und zurücksetzen",
   "discs.delete": "Disc löschen",
   "discs.actionFailed": "Die Aktion ist fehlgeschlagen",
   "discs.loading": "Discs werden geladen",

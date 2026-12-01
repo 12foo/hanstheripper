@@ -252,6 +252,75 @@ func (db *DB) DeleteDisc(ctx context.Context, discID string) error {
 	return nil
 }
 
+// ResetDisc puts a mapped disc back into the state a scan leaves behind. The
+// disc keeps its identity, label, and title rows, so the operator can map it
+// again without rescanning; the mapping, the library paths, and the state of
+// every title are cleared.
+//
+// The caller stops the work that is running before this is called. A reset
+// while a worker still holds a row would race with the write that worker
+// makes when it finishes.
+func (db *DB) ResetDisc(ctx context.Context, discID string) error {
+	if discID == "" {
+		return errors.New("store: disc id must not be empty")
+	}
+
+	tx, err := db.sql.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("store: reset disc %s: %w", discID, err)
+	}
+	defer tx.Rollback()
+
+	var id string
+	err = tx.QueryRowContext(ctx, `SELECT id FROM discs WHERE id = ?`, discID).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("store: disc %s: %w", discID, errNotFound)
+	}
+	if err != nil {
+		return fmt.Errorf("store: reset disc %s: %w", discID, err)
+	}
+
+	timestamp := now()
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE discs SET
+			state = ?, state_reason = ?, kind = 'unknown', title = NULL, year = NULL,
+			tmdb_id = NULL, tmdb_json = NULL, show_id = NULL, season = NULL,
+			selection_rule = NULL, analyze_log_path = NULL, updated_at = ?
+		WHERE id = ?`,
+		string(domain.DiscNeedsInfo), string(domain.ReasonMapping), timestamp, discID,
+	); err != nil {
+		return fmt.Errorf("store: reset disc %s: %w", discID, err)
+	}
+
+	// The title rows keep their source name, duration, size, and the MakeMKV
+	// info, because that is what the next mapping is built from. Everything
+	// that describes the work or the previous mapping goes away.
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE titles SET
+			role = 'unknown', episode = NULL, episode_title = NULL,
+			config_json = NULL, rip_state = 'pending', rip_attempt = 0,
+			rip_error = NULL, rip_log_path = NULL, rip_path = NULL,
+			streams_json = NULL, pub_state = 'pending', pub_attempt = 0,
+			pub_error = NULL, pub_log_path = NULL, out_path = NULL,
+			published_path = NULL, updated_at = ?
+		WHERE disc_id = ?`,
+		timestamp, discID,
+	); err != nil {
+		return fmt.Errorf("store: reset disc %s: %w", discID, err)
+	}
+
+	// The disc may have been the last one of a show. The show and its seasons
+	// belong to the mapping that was just cleared.
+	if err := pruneOrphanedMetadata(ctx, tx); err != nil {
+		return fmt.Errorf("store: reset disc %s: %w", discID, err)
+	}
+
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("store: reset disc %s: %w", discID, err)
+	}
+	return nil
+}
+
 // ListDiscs returns discs, most recently seen first, optionally filtered by
 // state. Completed discs are instead ordered by when they finished, because
 // that is the order the history shows.

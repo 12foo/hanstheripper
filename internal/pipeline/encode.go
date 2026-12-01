@@ -79,16 +79,30 @@ func (w *encoder) runOnce(ctx context.Context) (bool, error) {
 		return false, nil
 	}
 
-	title, err := w.app.deps.Store.ClaimEncode(ctx)
+	title, workCtx, finish, err := func() (*domain.Title, context.Context, func(), error) {
+		// The claim and the registration happen under the gate a reset takes
+		// for writing. A reset that starts after this point cancels the work;
+		// one that finished before it leaves nothing to claim.
+		w.app.claimMu.RLock()
+		defer w.app.claimMu.RUnlock()
+
+		title, err := w.app.deps.Store.ClaimEncode(ctx)
+		if err != nil || title == nil {
+			return title, nil, nil, err
+		}
+		workCtx, finish := w.app.beginDiscWork(ctx, title.DiscID)
+		return title, workCtx, finish, nil
+	}()
 	if err != nil {
 		return false, err
 	}
 	if title == nil {
 		return false, nil
 	}
+	defer finish()
 	publishTitleEvent(w.app.Bus(), title.DiscID, title.ID)
 
-	if err := w.encodeTitle(ctx, *title); err != nil {
+	if err := w.encodeTitle(workCtx, *title); err != nil {
 		return true, err
 	}
 	return true, nil

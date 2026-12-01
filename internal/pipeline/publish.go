@@ -82,16 +82,29 @@ func (w *publisher) runOnce(ctx context.Context) (bool, error) {
 		return false, nil
 	}
 
-	title, err := w.app.deps.Store.ClaimPublish(ctx)
+	title, workCtx, finish, err := func() (*domain.Title, context.Context, func(), error) {
+		// The claim and the registration happen under the gate a reset takes
+		// for writing, so a reset cannot rewind a row between them.
+		w.app.claimMu.RLock()
+		defer w.app.claimMu.RUnlock()
+
+		title, err := w.app.deps.Store.ClaimPublish(ctx)
+		if err != nil || title == nil {
+			return title, nil, nil, err
+		}
+		workCtx, finish := w.app.beginDiscWork(ctx, title.DiscID)
+		return title, workCtx, finish, nil
+	}()
 	if err != nil {
 		return false, err
 	}
 	if title == nil {
 		return false, nil
 	}
+	defer finish()
 	publishTitleEvent(w.app.Bus(), title.DiscID, title.ID)
 
-	if err := w.publishTitle(ctx, *title); err != nil {
+	if err := w.publishTitle(workCtx, *title); err != nil {
 		return true, err
 	}
 	return true, nil

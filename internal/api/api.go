@@ -71,6 +71,7 @@ func New(opts Options) http.Handler {
 	mux.HandleFunc("GET /api/events", s.streamEvents)
 	mux.HandleFunc("POST /api/titles/{id}/retry", s.retryTitle)
 	mux.HandleFunc("POST /api/discs/{id}/retry", s.retryDisc)
+	mux.HandleFunc("POST /api/discs/{id}/reset", s.resetDisc)
 	mux.HandleFunc("DELETE /api/discs/{id}", s.deleteDisc)
 
 	notImplemented := func(w http.ResponseWriter, r *http.Request) {

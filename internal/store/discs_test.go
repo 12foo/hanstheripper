@@ -192,3 +192,72 @@ func TestDiscNotFound(t *testing.T) {
 		t.Fatalf("Disc error = %v, want IsNotFound", err)
 	}
 }
+
+func TestResetDiscClearsTheMappingAndTheWork(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+
+	ripped := rippedDisc(t, db, "disc-1")
+	encoding, err := db.ClaimEncode(ctx)
+	if err != nil || encoding == nil {
+		t.Fatalf("ClaimEncode: %v, %v", encoding, err)
+	}
+	if err := db.SetEncoded(ctx, encoding.ID); err != nil {
+		t.Fatalf("SetEncoded: %v", err)
+	}
+	if _, err := db.sql.ExecContext(ctx, `
+		UPDATE discs SET notes = ?, analyze_log_path = ? WHERE id = ?`,
+		"watched before", "/staging/disc-1/analyze.log", "disc-1"); err != nil {
+		t.Fatalf("prepare disc: %v", err)
+	}
+
+	if err := db.ResetDisc(ctx, "disc-1"); err != nil {
+		t.Fatalf("ResetDisc: %v", err)
+	}
+
+	disc, err := db.Disc(ctx, "disc-1")
+	if err != nil {
+		t.Fatalf("Disc: %v", err)
+	}
+	if disc.State != domain.DiscNeedsInfo || disc.Reason != domain.ReasonMapping {
+		t.Errorf("state = %s/%s, want needs_info/mapping", disc.State, disc.Reason)
+	}
+	if disc.Kind != domain.KindUnknown || disc.Title != "" || disc.Year != 0 || disc.TMDBID != 0 {
+		t.Errorf("the mapping survived: %+v", disc)
+	}
+	if disc.ShowID != 0 || disc.Season != 0 || disc.SelectionRule != "" {
+		t.Errorf("television or selection data survived: %+v", disc)
+	}
+	if disc.AnalyzeLogPath != "" {
+		t.Errorf("analyze log path = %q, want it cleared with the staging files", disc.AnalyzeLogPath)
+	}
+	if disc.Label != "TESTDISC" || disc.Notes != "watched before" {
+		t.Errorf("identity or notes changed: %+v", disc)
+	}
+
+	titles, err := db.Titles(ctx, "disc-1")
+	if err != nil {
+		t.Fatalf("Titles: %v", err)
+	}
+	if len(titles) != 2 {
+		t.Fatalf("got %d titles, want the two scanned rows", len(titles))
+	}
+	main := titles[0]
+	if main.ID != ripped.ID || main.SourceFileName != ripped.SourceFileName {
+		t.Errorf("the scan data changed: %+v", main)
+	}
+	if main.Info == nil {
+		t.Error("the MakeMKV title info was cleared; the next mapping needs it")
+	}
+	if main.Role != domain.RoleUnknown || main.Episode != 0 || main.EpisodeTitle != "" {
+		t.Errorf("mapping survived: %+v", main)
+	}
+	if main.Rip != domain.RipPending || main.RipAttempt != 0 || main.RipError != "" ||
+		main.RipLogPath != "" || main.RipPath != "" || main.Media != nil || main.Trim != nil {
+		t.Errorf("rip data survived: %+v", main)
+	}
+	if main.Pub != domain.PubPending || main.PubAttempt != 0 || main.PubError != "" ||
+		main.PubLogPath != "" || main.OutPath != "" || main.PublishedPath != "" {
+		t.Errorf("publish data survived: %+v", main)
+	}
+}

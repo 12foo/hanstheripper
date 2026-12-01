@@ -150,9 +150,7 @@ func (w *ripper) runOnce(ctx context.Context) (bool, error) {
 	// is not ripped. It is also not ejected: the operator may still need to
 	// correct the mapping, and the disc has to stay where the correction can
 	// be applied.
-	switch disc.State {
-	case domain.DiscReady, domain.DiscActive, domain.DiscDone:
-	default:
+	if !rippable(disc.State) {
 		return false, nil
 	}
 
@@ -183,19 +181,52 @@ func (w *ripper) ripNext(ctx context.Context, discID string) (bool, error) {
 		return false, nil
 	}
 
-	title, err := w.app.deps.Store.ClaimRip(ctx, discID)
+	title, workCtx, finish, err := func() (*domain.Title, context.Context, func(), error) {
+		// Reading the disc state, claiming the title, and registering the work
+		// happen under the gate a reset takes for writing. A reset that
+		// finished before this point is visible here, so a title cannot be
+		// claimed from a disc that has just been put back into review.
+		w.app.claimMu.RLock()
+		defer w.app.claimMu.RUnlock()
+
+		disc, err := w.app.deps.Store.Disc(ctx, discID)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		if !rippable(disc.State) {
+			return nil, nil, nil, nil
+		}
+		title, err := w.app.deps.Store.ClaimRip(ctx, discID)
+		if err != nil || title == nil {
+			return title, nil, nil, err
+		}
+		workCtx, finish := w.app.beginDiscWork(ctx, discID)
+		return title, workCtx, finish, nil
+	}()
 	if err != nil {
 		return false, err
 	}
 	if title == nil {
 		return false, nil
 	}
+	defer finish()
+
 	w.publishTitle(discID, title.ID)
 
-	if err := w.ripTitle(ctx, discID, *title); err != nil {
+	if err := w.ripTitle(workCtx, discID, *title); err != nil {
 		return true, err
 	}
 	return true, nil
+}
+
+// rippable reports whether a disc in this state may have its titles ripped.
+func rippable(state domain.DiscState) bool {
+	switch state {
+	case domain.DiscReady, domain.DiscActive, domain.DiscDone:
+		return true
+	default:
+		return false
+	}
 }
 
 // ripTitle prepares and runs the rip of one claimed title. A failed rip is

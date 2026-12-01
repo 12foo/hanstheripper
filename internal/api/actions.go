@@ -44,6 +44,25 @@ func (s *server) retryDisc(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"retried": count})
 }
 
+// resetDisc stops the work on a mapped disc, removes its staging files, and
+// puts it back into review without a mapping. Published files in the library
+// are not touched.
+func (s *server) resetDisc(w http.ResponseWriter, r *http.Request) {
+	if s.opts.App == nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "no pipeline is running"})
+		return
+	}
+
+	if err := s.opts.App.ResetDisc(r.Context(), r.PathValue("id")); err != nil {
+		writeActionError(w, err, "unknown disc")
+		return
+	}
+	// A TMDB result the operator selected for this disc describes the mapping
+	// that was just cleared, so it must not be applied to the next one.
+	s.forgetLookup(r.PathValue("id"))
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // deleteDisc removes a disc, its titles, and its working files. Published
 // files in the library are not touched.
 func (s *server) deleteDisc(w http.ResponseWriter, r *http.Request) {
@@ -66,7 +85,8 @@ func writeActionError(w http.ResponseWriter, err error, notFound string) {
 	switch {
 	case store.IsNotFound(err):
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": notFound})
-	case errors.Is(err, pipeline.ErrNotRetryable), errors.Is(err, store.ErrDiscBusy):
+	case errors.Is(err, pipeline.ErrNotRetryable), errors.Is(err, store.ErrDiscBusy),
+		errors.Is(err, pipeline.ErrNotResettable):
 		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
 	default:
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})

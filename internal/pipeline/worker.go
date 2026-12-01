@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -57,6 +58,80 @@ func removeStagingDir(stagingRoot, discID string) error {
 		return err
 	}
 	return os.RemoveAll(dir)
+}
+
+// discIDName reports whether name has the shape of a disc id. The analyzer
+// names every staging directory after the identity hash, so this is what
+// keeps the orphan sweep from touching unrelated directories when staging_dir
+// points somewhere that also holds other content.
+func discIDName(name string) bool {
+	if len(name) != 64 {
+		return false
+	}
+	decoded, err := hex.DecodeString(name)
+	if err != nil {
+		return false
+	}
+	return hex.EncodeToString(decoded) == name
+}
+
+// sweepOrphanedStaging removes staging directories that no disc row refers to.
+// It runs at startup before the workers start, which is the only time a new
+// directory cannot be in the middle of being written by a scan.
+//
+// The cases it covers are an analysis that failed before the disc was stored,
+// a crash between deleting a disc row and removing its directory, and a
+// cleanup that could not remove a directory after its row was gone.
+func (a *App) sweepOrphanedStaging(ctx context.Context) {
+	if a.deps.Store == nil {
+		return
+	}
+	stagingDir := a.Config().StagingDir
+	if stagingDir == "" {
+		return
+	}
+
+	entries, err := os.ReadDir(stagingDir)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			a.log.Warn("could not inspect the staging directory for orphans",
+				"dir", stagingDir, "error", err)
+		}
+		return
+	}
+	discs, err := a.deps.Store.ListDiscs(ctx, "")
+	if err != nil {
+		// Without the list of discs, every directory would look orphaned.
+		a.log.Warn("could not list the discs for the staging sweep", "error", err)
+		return
+	}
+
+	known := make(map[string]struct{}, len(discs))
+	for _, disc := range discs {
+		known[disc.ID] = struct{}{}
+	}
+
+	for _, entry := range entries {
+		name := entry.Name()
+		if !entry.IsDir() || !discIDName(name) {
+			continue
+		}
+		if _, ok := known[name]; ok {
+			continue
+		}
+		dir, err := discStagingDir(stagingDir, name)
+		if err != nil {
+			a.log.Warn("refusing to remove an orphaned staging directory",
+				"disc", name, "error", err)
+			continue
+		}
+		if err := os.RemoveAll(dir); err != nil {
+			a.log.Warn("could not remove an orphaned staging directory",
+				"disc", name, "dir", dir, "error", err)
+			continue
+		}
+		a.log.Info("removed orphaned staging directory", "disc", name, "dir", dir)
+	}
 }
 
 // recordLogError appends a failure reason to a stage log. A tool's own output

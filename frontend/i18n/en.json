@@ -113,6 +113,8 @@
   "discs.title": "Discs",
   "discs.description": "Discs that are not finished yet. Completed discs move to the history.",
   "discs.retry": "Retry failed titles",
+  "discs.reset": "Reset disc",
+  "discs.confirmReset": "Remove staging files and reset",
   "discs.delete": "Delete disc",
   "discs.actionFailed": "The action failed",
   "discs.loading": "Loading discs",

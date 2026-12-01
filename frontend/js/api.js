@@ -69,6 +69,12 @@ export const api = {
   deleteDisc(id) {
     return request('DELETE', `/api/discs/${encodeURIComponent(id)}`);
   },
+  // resetDisc stops the work on a mapped disc, removes its staging files, and
+  // puts it back into review without a mapping. Published files stay in the
+  // library.
+  resetDisc(id) {
+    return request('POST', `/api/discs/${encodeURIComponent(id)}/reset`);
+  },
   getDiscLog(id) {
     return fetch(`/api/discs/${encodeURIComponent(id)}/log`).then((response) => {
       if (!response.ok) throw new ApiError(`log request failed with status ${response.status}`, response.status, null);

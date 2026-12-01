@@ -94,6 +94,16 @@ type App struct {
 	// waiting worker can give up when the process is shutting down.
 	driveToken chan struct{}
 
+	// claimMu orders a claim and the registration of the work on the claimed
+	// row against a reset of the disc. A reset holds it for writing while it
+	// stops the work and rewrites the rows, so no worker can claim a title of
+	// the disc in between.
+	claimMu sync.RWMutex
+
+	// workMu guards discWork. The map holds only discs with registered work.
+	workMu   sync.Mutex
+	discWork map[string]*discWork
+
 	reloadMu sync.Mutex
 	workerMu sync.Mutex
 	parent   context.Context
@@ -152,6 +162,15 @@ func NewApp(deps Deps) *App {
 	app.driveToken = make(chan struct{}, 1)
 	app.driveToken <- struct{}{}
 	return app
+}
+
+// discWork is the work that is running for one disc. The cancel functions
+// stop the processes the workers run, and idle is closed when the last
+// registered unit has returned.
+type discWork struct {
+	cancels []context.CancelFunc
+	active  int
+	idle    chan struct{}
 }
 
 // Config returns a snapshot of the configuration currently in force.
@@ -359,6 +378,57 @@ func (a *App) releaseDrive() {
 	a.driveToken <- struct{}{}
 }
 
+// beginDiscWork registers one unit of work for a disc and returns a context
+// that a reset cancels. The caller holds claimMu for reading and calls the
+// returned function when the unit is done.
+func (a *App) beginDiscWork(ctx context.Context, discID string) (context.Context, func()) {
+	a.workMu.Lock()
+	work := a.discWork[discID]
+	if work == nil {
+		work = &discWork{idle: make(chan struct{})}
+		if a.discWork == nil {
+			a.discWork = map[string]*discWork{}
+		}
+		a.discWork[discID] = work
+	}
+	work.active++
+	workCtx, cancel := context.WithCancel(ctx)
+	work.cancels = append(work.cancels, cancel)
+	a.workMu.Unlock()
+
+	return workCtx, func() {
+		a.workMu.Lock()
+		defer a.workMu.Unlock()
+
+		cancel()
+		work.active--
+		if work.active == 0 {
+			close(work.idle)
+			delete(a.discWork, discID)
+		}
+	}
+}
+
+// cancelDiscWork stops every registered unit of work for a disc and waits
+// until they have returned. The caller holds claimMu for writing, so no new
+// unit can start while it waits.
+func (a *App) cancelDiscWork(discID string) {
+	a.workMu.Lock()
+	work := a.discWork[discID]
+	var idle chan struct{}
+	if work != nil {
+		idle = work.idle
+		for _, cancel := range work.cancels {
+			cancel()
+		}
+	}
+	a.workMu.Unlock()
+
+	if idle != nil {
+		<-idle
+	}
+}
+
 // setCurrentDisc records the disc that analysis found in the drive. The rip
 // worker works only on this disc; a disc that is not in the drive cannot be
 // ripped, and the row may still have pending work from an earlier insertion.
@@ -453,6 +523,10 @@ func (a *App) Run(ctx context.Context) error {
 				"encodes_reset", report.EncodesReset,
 				"publishes_resumed", report.PublishesResumed)
 		}
+
+		// This runs before any worker, so a scan cannot be partway through
+		// creating a directory that the sweep would mistake for an orphan.
+		a.sweepOrphanedStaging(ctx)
 	}
 
 	a.startWorkers(ctx)

@@ -108,6 +108,15 @@ function discHasFailure(disc) {
   );
 }
 
+// discCanReset says whether the dashboard offers the reset action: a mapped
+// disc whose work has started or is about to start. The review view owns a
+// mapped disc that is still waiting for information, so the dashboard leaves
+// that one to its editor.
+function discCanReset(disc) {
+  const mapped = (disc.titles || []).some((title) => title.role !== 'unknown');
+  return mapped && (disc.state === 'ready' || disc.state === 'active');
+}
+
 function runDiscAction(disc, action) {
   if (state.busy[disc.id]) return;
   state.busy[disc.id] = true;
@@ -129,6 +138,13 @@ function retryDisc(disc) {
   runDiscAction(disc, () => api.retryDisc(disc.id));
 }
 
+// resetDisc stops the running work, removes the staging files, and puts the
+// disc back into review without a mapping. Files that were already published
+// stay in the library.
+function resetDisc(disc) {
+  runDiscAction(disc, () => api.resetDisc(disc.id));
+}
+
 // deleteDisc removes the record and the working files. Published files stay
 // in the library, and the disc can be scanned again from scratch.
 function deleteDisc(disc) {
@@ -141,6 +157,14 @@ function discActions(disc) {
   return m('div', { class: 'disc__actions' }, [
     discHasFailure(disc)
       ? m(Button, { disabled: busy, onclick: () => retryDisc(disc) }, t('discs.retry'))
+      : null,
+    discCanReset(disc)
+      ? m(ConfirmButton, {
+          disabled: busy,
+          label: t('discs.reset'),
+          confirmLabel: t('discs.confirmReset'),
+          onconfirm: () => resetDisc(disc),
+        })
       : null,
     m(ConfirmButton, {
       disabled: busy,

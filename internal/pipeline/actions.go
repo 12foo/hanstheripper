@@ -14,6 +14,10 @@ import (
 // failed.
 var ErrNotRetryable = errors.New("pipeline: the title has not failed")
 
+// ErrNotResettable means the disc cannot be put back into review, either
+// because it is finished or because it has no mapping to clear.
+var ErrNotResettable = errors.New("pipeline: the disc cannot be reset")
+
 // RetryTitle resets a failed title so its stage runs again with a fresh set
 // of attempts.
 //
@@ -123,6 +127,65 @@ func (a *App) DeleteDisc(ctx context.Context, discID string) error {
 			"disc", discID, "error", err)
 	} else {
 		a.log.Info("deleted disc", "disc", discID)
+	}
+
+	a.deps.Bus.Publish(event.Event{Type: event.DiscChanged, DiscID: discID, At: time.Now()})
+	a.Wake()
+	return nil
+}
+
+// ResetDisc stops the work that is running for a disc, puts the disc and its
+// titles back into the state a scan leaves behind, and removes the staging
+// directory. The title rows keep what the scan found, so the operator can map
+// the disc again without reading it a second time.
+//
+// The reset is refused for a finished disc and for a disc without a mapping.
+// Published files in the library are not touched, for the same reason
+// DeleteDisc leaves them alone: they are not working files.
+func (a *App) ResetDisc(ctx context.Context, discID string) error {
+	if a.deps.Store == nil {
+		return errors.New("pipeline: no database is configured")
+	}
+	disc, err := a.deps.Store.Disc(ctx, discID)
+	if err != nil {
+		return err
+	}
+	if disc.State == domain.DiscDone {
+		return fmt.Errorf("%w: %s is finished", ErrNotResettable, discID)
+	}
+	titles, err := a.deps.Store.Titles(ctx, discID)
+	if err != nil {
+		return err
+	}
+	mapped := false
+	for _, title := range titles {
+		if title.Role != domain.RoleUnknown {
+			mapped = true
+			break
+		}
+	}
+	if !mapped {
+		return fmt.Errorf("%w: %s has no mapping", ErrNotResettable, discID)
+	}
+
+	// The write lock keeps every worker out of the claim-and-register window
+	// while the work on this disc is stopped and the rows are rewritten.
+	a.claimMu.Lock()
+	defer a.claimMu.Unlock()
+
+	a.cancelDiscWork(discID)
+	// The work is stopped at this point, so the reset must finish even when
+	// the client that sent the request has gone away. Abandoning it halfway
+	// would leave rows in a running state with no worker to claim them.
+	if err := a.deps.Store.ResetDisc(context.WithoutCancel(ctx), discID); err != nil {
+		return err
+	}
+
+	if err := removeStagingDir(a.Config().StagingDir, discID); err != nil {
+		a.log.Error("could not remove the staging directory of a reset disc",
+			"disc", discID, "error", err)
+	} else {
+		a.log.Info("reset disc", "disc", discID)
 	}
 
 	a.deps.Bus.Publish(event.Event{Type: event.DiscChanged, DiscID: discID, At: time.Now()})

@@ -1,0 +1,71 @@
+# Example systemd unit for a persistent hanstheripper server.
+#
+# Install it as /etc/systemd/system/hanstheripper.service.
+#
+# A typical setup:
+#
+#   sudo install -m 0755 hanstheripper /usr/local/bin/hanstheripper
+#   sudo useradd --system --user-group \
+#        --home-dir /var/lib/hanstheripper --shell /usr/sbin/nologin hanstheripper
+#   sudo usermod -aG cdrom hanstheripper
+#
+#   sudo install -d -m 0750 -o hanstheripper -g hanstheripper \
+#        /var/lib/hanstheripper
+#   sudo install -m 0600 -o hanstheripper -g hanstheripper \
+#        hanstheripper.toml /var/lib/hanstheripper/hanstheripper.toml
+#
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now hanstheripper
+#
+# The configuration file lives in the state directory because the web editor
+# rewrites it at runtime. If you keep it under /etc instead, add that directory
+# to ReadWritePaths and make it writable by the service user.
+#
+# The configuration must point db_path, staging_dir, and makemkv_home into
+# /var/lib/hanstheripper. The library paths in movies_root and tv_root must
+# match the read-write paths below.
+#
+# The service user needs read access to the optical device, which is normally
+# granted through the cdrom group. Mounting with udisks may additionally need a
+# polkit rule on a headless system, because the service has no desktop session.
+
+[Unit]
+Description=hanstheripper disc ripping service
+Wants=network-online.target
+After=network-online.target remote-fs.target
+
+# Uncomment this when the library roots are separate filesystems.
+#RequiresMountsFor=/mnt/nas/movies /mnt/nas/tv
+
+[Service]
+Type=simple
+User=hanstheripper
+Group=hanstheripper
+
+# Adjust this to the group that owns /dev/sr0. Some distributions call it
+# "optical" instead of "cdrom".
+SupplementaryGroups=cdrom
+
+WorkingDirectory=/var/lib/hanstheripper
+StateDirectory=hanstheripper
+StateDirectoryMode=0750
+
+ExecStart=/usr/local/bin/hanstheripper serve \
+    -config /var/lib/hanstheripper/hanstheripper.toml \
+    -addr 127.0.0.1:8383
+
+Restart=on-failure
+RestartSec=10s
+TimeoutStopSec=90s
+SyslogIdentifier=hanstheripper
+
+# The staging area, database, and MakeMKV home live below the state directory.
+# The two library paths must match movies_root and tv_root in the configuration.
+ProtectSystem=strict
+ReadWritePaths=/var/lib/hanstheripper /mnt/nas/movies /mnt/nas/tv
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

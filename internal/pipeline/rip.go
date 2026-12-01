@@ -62,8 +62,9 @@ func (w *ripper) Run(ctx context.Context) error {
 	defer ticker.Stop()
 
 	for {
+		wake := w.app.wakeChan()
 		if !w.app.beginWork() {
-			if !w.app.waitFor(ctx, ticker.C) {
+			if !w.app.waitFor(ctx, ticker.C, wake) {
 				return nil
 			}
 			continue
@@ -75,15 +76,21 @@ func (w *ripper) Run(ctx context.Context) error {
 			w.app.log.Error("rip stage", "error", err)
 		}
 
-		// Wake the other stages after every transition. When a title was
+		// Wake the other stages only after a transition. When a title was
 		// actually processed, look again immediately: the next title, or the
 		// eject that follows the last one, should not wait for the poll
 		// interval.
-		w.app.Wake()
-		if didWork && err == nil {
-			continue
+		if didWork {
+			w.app.Wake()
+			if err == nil {
+				continue
+			}
+			// The step changed the database but failed. Wait for the next tick
+			// instead of repeating it at once; the Wake above closed the
+			// channel this worker was about to wait on.
+			wake = w.app.wakeChan()
 		}
-		if !w.app.waitFor(ctx, ticker.C) {
+		if !w.app.waitFor(ctx, ticker.C, wake) {
 			return nil
 		}
 	}

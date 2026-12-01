@@ -232,10 +232,14 @@ func (a *App) Reload(cfg config.Config) error {
 	a.reloading = true
 	next := a.drivers
 	a.mu.Unlock()
+	// The workers are released after the new configuration is in force, and
+	// only then does reloading become false again: a worker that wakes up
+	// must find a state in which it can reserve work.
 	defer func() {
 		a.mu.Lock()
 		a.reloading = false
 		a.mu.Unlock()
+		a.Wake()
 	}()
 
 	if a.deps.BuildDrivers != nil {
@@ -258,7 +262,6 @@ func (a *App) Reload(cfg config.Config) error {
 		a.startWorkers(parent)
 	}
 
-	a.Wake()
 	return nil
 }
 
@@ -456,7 +459,9 @@ func (a *App) clearCurrentDisc() {
 }
 
 // Wake releases every worker that is waiting for a state change. It is called
-// after every database transition. Calling it spuriously is harmless.
+// after a database transition, never for an idle step: every worker that is
+// woken ends its step by waking the others when it found work, so an idle
+// worker that woke them anyway would keep the whole pipeline spinning.
 func (a *App) Wake() {
 	a.mu.Lock()
 	close(a.wake)
@@ -464,20 +469,26 @@ func (a *App) Wake() {
 	a.mu.Unlock()
 }
 
-// wait blocks until Wake is called or ctx ends. It reports whether the worker
+// wakeChan returns the channel that the next Wake closes. A worker takes it
+// before it looks for work, so a Wake that arrives during the step closes the
+// channel the worker is about to wait on. Reading the channel after the step
+// instead would lose a wake that arrived while the worker was busy.
+func (a *App) wakeChan() <-chan struct{} {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.wake
+}
+
+// wait blocks until wake is closed or ctx ends. It reports whether the worker
 // should continue.
-func (a *App) wait(ctx context.Context) bool {
-	return a.waitFor(ctx, nil)
+func (a *App) wait(ctx context.Context, wake <-chan struct{}) bool {
+	return a.waitFor(ctx, nil, wake)
 }
 
 // waitFor is wait with an optional ticker. The ticker is the fallback for a
 // row that was changed outside this process or that a crash left behind; the
 // wake signal is the normal path and is immediate.
-func (a *App) waitFor(ctx context.Context, tick <-chan time.Time) bool {
-	a.mu.Lock()
-	wake := a.wake
-	a.mu.Unlock()
-
+func (a *App) waitFor(ctx context.Context, tick <-chan time.Time, wake <-chan struct{}) bool {
 	select {
 	case <-ctx.Done():
 		return false

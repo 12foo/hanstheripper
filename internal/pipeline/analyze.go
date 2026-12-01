@@ -37,8 +37,9 @@ func (w *analyzer) Run(ctx context.Context) error {
 	w.app.RequestScan()
 
 	for {
+		wake := w.app.wakeChan()
 		if !w.app.beginWork() {
-			if !w.app.wait(ctx) {
+			if !w.app.wait(ctx, wake) {
 				return nil
 			}
 			continue
@@ -47,7 +48,7 @@ func (w *analyzer) Run(ctx context.Context) error {
 		requested := w.app.takeScanRequest()
 		if !requested {
 			w.app.endWork()
-			if !w.app.wait(ctx) {
+			if !w.app.wait(ctx, wake) {
 				return nil
 			}
 			continue
@@ -61,6 +62,9 @@ func (w *analyzer) Run(ctx context.Context) error {
 			// interface.
 			w.app.log.Error("disc scan failed", "error", err)
 		}
+		// A scan changes what every stage can claim: it records the disc and
+		// its titles, and it makes the disc current. This is a transition, so
+		// the other workers look again.
 		w.app.Wake()
 	}
 }

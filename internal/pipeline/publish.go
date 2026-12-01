@@ -37,8 +37,12 @@ func (w *publisher) Run(ctx context.Context) error {
 	// A crash can leave a row in publishing and a half-finished copy in the
 	// library. The file layout decides what is left to do, so this happens
 	// once before the loop claims new work.
-	for !w.app.beginWork() {
-		if !w.app.waitFor(ctx, ticker.C) {
+	for {
+		wake := w.app.wakeChan()
+		if w.app.beginWork() {
+			break
+		}
+		if !w.app.waitFor(ctx, ticker.C, wake) {
 			return nil
 		}
 	}
@@ -51,8 +55,9 @@ func (w *publisher) Run(ctx context.Context) error {
 	w.app.endWork()
 
 	for {
+		wake := w.app.wakeChan()
 		if !w.app.beginWork() {
-			if !w.app.waitFor(ctx, ticker.C) {
+			if !w.app.waitFor(ctx, ticker.C, wake) {
 				return nil
 			}
 			continue
@@ -64,11 +69,20 @@ func (w *publisher) Run(ctx context.Context) error {
 			w.app.log.Error("publish stage", "error", err)
 		}
 
-		w.app.Wake()
-		if didWork && err == nil {
-			continue
+		// Wake the other stages only after a transition. An idle worker that
+		// woke them anyway would only wake itself in turn, because a worker
+		// that is woken ends its step by waking the others when it finds work.
+		if didWork {
+			w.app.Wake()
+			if err == nil {
+				continue
+			}
+			// The step changed the database but failed. Wait for the next tick
+			// instead of repeating it at once; the Wake above closed the
+			// channel this worker was about to wait on.
+			wake = w.app.wakeChan()
 		}
-		if !w.app.waitFor(ctx, ticker.C) {
+		if !w.app.waitFor(ctx, ticker.C, wake) {
 			return nil
 		}
 	}

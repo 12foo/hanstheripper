@@ -151,6 +151,46 @@ func TestSaveScanRefreshesKnownDiscWithoutTouchingTitles(t *testing.T) {
 	}
 }
 
+func TestSetAnalyzeErrorStaysUntilTheNextScan(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+
+	if _, err := db.SaveScan(ctx, testDisc("abc"), testTitles()); err != nil {
+		t.Fatalf("SaveScan: %v", err)
+	}
+	if err := db.SetAnalyzeError(ctx, "abc", "makemkvcon exited with status 1"); err != nil {
+		t.Fatalf("SetAnalyzeError: %v", err)
+	}
+
+	disc, err := db.Disc(ctx, "abc")
+	if err != nil {
+		t.Fatalf("Disc: %v", err)
+	}
+	if disc.AnalyzeError != "makemkvcon exited with status 1" {
+		t.Errorf("analyze error = %q", disc.AnalyzeError)
+	}
+
+	again := testDisc("abc")
+	again.AnalyzeLogPath = "/staging/abc/analyze.log"
+	if _, err := db.SaveScan(ctx, again, testTitles()); err != nil {
+		t.Fatalf("SaveScan again: %v", err)
+	}
+	disc, err = db.Disc(ctx, "abc")
+	if err != nil {
+		t.Fatalf("Disc: %v", err)
+	}
+	if disc.AnalyzeError != "" {
+		t.Errorf("the successful scan kept the analyze error %q", disc.AnalyzeError)
+	}
+	if disc.AnalyzeLogPath != "/staging/abc/analyze.log" {
+		t.Errorf("analyze log path = %q", disc.AnalyzeLogPath)
+	}
+
+	if err := db.SetAnalyzeError(ctx, "missing", "broken"); !IsNotFound(err) {
+		t.Errorf("SetAnalyzeError on an unknown disc = %v, want not found", err)
+	}
+}
+
 func TestListDiscsFiltersByState(t *testing.T) {
 	db := openTestDB(t)
 	ctx := context.Background()

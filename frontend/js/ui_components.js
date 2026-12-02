@@ -61,6 +61,17 @@ export const LinkButton = {
   },
 };
 
+// LogLink opens a plain-text log from the server in a new tab. It is a normal
+// link rather than a route link, because the response is not an interface
+// page.
+export const LogLink = {
+  view: ({ attrs }) => {
+    const { href, label } = attrs;
+
+    return m('a', { href, target: '_blank', rel: 'noreferrer', class: 'log-link' }, label);
+  },
+};
+
 // ConfirmButton runs an action only after a second click. The first click
 // arms it and changes the label, so the operator sees what the next click
 // will do; the arming ends after a few seconds on its own.
@@ -765,8 +776,9 @@ export const TitleTable = {
         m(
           'tbody',
           {},
-          titles.map((title) =>
-            m(
+          titles.map((title) => {
+            const failure = titleFailure(title);
+            return m(
               'tr',
               { key: title.id },
               [
@@ -790,15 +802,24 @@ export const TitleTable = {
                   ? null
                   : m('td', {}, m(TrackChips, { kind: 'subtitle', tracks: title.tracks })),
                 m('td', {}, m(Badge, { kind: title.role === 'unknown' ? 'warning' : 'neutral' }, roleText(title))),
-                m('td', {}, titleState(title)),
+                m('td', {}, [
+                  titleState(title),
+                  failure ? m('div', { class: 'table__error' }, failure.message) : null,
+                  failure && failure.logPath
+                    ? m(LogLink, {
+                        href: `/api/titles/${title.id}/log`,
+                        label: t('titles.viewLog'),
+                      })
+                    : null,
+                ]),
                 m('td', {}, [
                   progress[title.id]
                     ? m(ProgressBar, { fraction: progress[title.id].fraction })
                     : null,
                 ]),
               ],
-            ),
-          ),
+            );
+          }),
         ),
       ]),
     ]);
@@ -813,7 +834,20 @@ function titleState(title) {
   if (title.role === 'ignore' || title.role === 'unknown') return null;
 
   const state = publicationState(title) || ripState(title);
-  return m(Badge, { kind: state.kind, title: title.rip_error || undefined }, t(state.key));
+  const failure = titleFailure(title);
+  return m(Badge, { kind: state.kind, title: failure ? failure.message : undefined }, t(state.key));
+}
+
+// titleFailure is the error the operator needs to read. Encode and publish
+// share one state, so its message wins when that stage failed.
+function titleFailure(title) {
+  if (title.pub_state === 'failed' && title.pub_error) {
+    return { message: title.pub_error, logPath: title.pub_log_path };
+  }
+  if (title.rip_state === 'failed' && title.rip_error) {
+    return { message: title.rip_error, logPath: title.rip_log_path };
+  }
+  return null;
 }
 
 function publicationState(title) {
@@ -1002,6 +1036,14 @@ export const DiscCard = {
           m(Badge, { kind: stateBadgeKind(disc.state) }, t(`disc.state.${disc.state}`)),
         ]),
       ]),
+      disc.analyze_error
+        ? m(Banner, { kind: 'danger', title: t('disc.analyzeFailed') }, [
+            m('p', {}, disc.analyze_error),
+            disc.analyze_log_path
+              ? m(LogLink, { href: `/api/discs/${disc.id}/log`, label: t('disc.viewLog') })
+              : null,
+          ])
+        : null,
       children || null,
       attrs.hideTitles ? null : m(TitleTable, {
         titles: disc.titles,

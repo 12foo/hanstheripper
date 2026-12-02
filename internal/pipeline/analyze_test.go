@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -237,6 +238,53 @@ func TestAnalyzerScansAgainWithoutDuplicating(t *testing.T) {
 	}
 	if len(titles) != 1 {
 		t.Fatalf("re-scan duplicated titles: %d", len(titles))
+	}
+}
+
+func TestAnalyzerRecordsAFailedRescanOnTheKnownDisc(t *testing.T) {
+	root := writeDiscTree(t)
+	info := domain.DiscInfo{
+		Name:   "TESTDISC",
+		Titles: []domain.TitleInfo{{Index: 0, SourceFileName: "C1", Duration: 55 * time.Minute}},
+	}
+	app, db, _ := testScanApp(t, Drivers{MakeMKV: fakeMakeMKV{info: info}}, &fakeDrive{root: root})
+
+	ctx := context.Background()
+	if err := newAnalyzer(app).scan(ctx); err != nil {
+		t.Fatalf("first scan: %v", err)
+	}
+	discs, err := db.ListDiscs(ctx, "")
+	if err != nil || len(discs) != 1 {
+		t.Fatalf("ListDiscs: %d discs, %v", len(discs), err)
+	}
+
+	app.mu.Lock()
+	app.drivers.MakeMKV = fakeMakeMKV{err: errors.New("makemkv broke")}
+	app.mu.Unlock()
+	if err := newAnalyzer(app).scan(ctx); err == nil {
+		t.Fatal("the failed rescan reported no error")
+	}
+
+	disc, err := db.Disc(ctx, discs[0].ID)
+	if err != nil {
+		t.Fatalf("Disc: %v", err)
+	}
+	if !strings.Contains(disc.AnalyzeError, "makemkv broke") {
+		t.Errorf("analyze error = %q, want the failed rescan", disc.AnalyzeError)
+	}
+
+	app.mu.Lock()
+	app.drivers.MakeMKV = fakeMakeMKV{info: info}
+	app.mu.Unlock()
+	if err := newAnalyzer(app).scan(ctx); err != nil {
+		t.Fatalf("successful rescan: %v", err)
+	}
+	disc, err = db.Disc(ctx, discs[0].ID)
+	if err != nil {
+		t.Fatalf("Disc: %v", err)
+	}
+	if disc.AnalyzeError != "" {
+		t.Errorf("the successful rescan kept the error %q", disc.AnalyzeError)
 	}
 }
 

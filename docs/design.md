@@ -402,10 +402,10 @@ whose role is `ignore`.
 
 `pending -> encoding -> encoded -> publishing -> published`
 
-A failure goes to `failed`. `skipped` is used for ignored titles. Encoding and publishing
-share `pub_attempt`; a successful encode resets the counter, so each half has three attempts
-of its own. A publish that is retried goes back to `encoded`, not to `pending`, so the file is
-copied again instead of encoded again.
+A failure goes to `failed` with an error message and a log path. `skipped` is used for ignored
+titles. Encoding and publishing share `pub_attempt`; a successful encode resets the counter,
+so each half has three attempts of its own. A publish that is retried goes back to `encoded`,
+not to `pending`, so the file is copied again instead of encoded again.
 
 Encoding requires `rip_state = 'ripped'`. Publishing requires `pub_state = 'encoded'`.
 Nothing else links the two machines.
@@ -420,7 +420,8 @@ updates it inside the transaction that changes a title, so it cannot diverge.
 - `active`: at least one produced title has started but not finished.
 - `done`: every produced title is `published` or `skipped`.
 - `analyzing` and `error` are defined in the schema but are not currently set by the
-  pipeline. A failed scan is shown in the drive status, not as a disc row.
+  pipeline. A failed scan is shown in the drive status. A failed rescan of a disc that is
+  already known also records the error on that disc row, where the disc card shows it.
 
 A failed title keeps the disc `active` until the operator retries the title or deletes the
 disc. This keeps the staging files available for a retry.
@@ -622,7 +623,11 @@ configuration does not currently reject overlapping paths.
 ## Failure handling and backpressure
 
 - Each rip, encode, and publish half allows three attempts. A failed title records a message
-  and a log path.
+  and a log path. The disc card shows the message of the failed stage and links to that
+  stage's log through `GET /api/titles/{id}/log`, so the process output can be read without
+  finding the staging directory. A failed rescan of a known disc records its error on the disc
+  row; a failed scan of a new disc stays in the drive status because there is no row to
+  attach it to.
 - Retrying a title resets the stage that did not finish. A failed publish reuses an existing
   encoded file when possible. Without it the title is encoded again; without the ripped file
   it is ripped again.
@@ -749,6 +754,7 @@ GET    /api/discs/{id}/mapping
 PUT    /api/discs/{id}/mapping
 POST   /api/discs/{id}/mapping/lookup
 GET    /api/tmdb/search
+GET    /api/titles/{id}/log
 POST   /api/titles/{id}/retry
 POST   /api/discs/{id}/retry
 DELETE /api/discs/{id}

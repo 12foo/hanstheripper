@@ -992,6 +992,22 @@ p {
   overflow-wrap: anywhere;
 }
 
+.table__error {
+  max-width: 360px;
+  margin-top: 4px;
+  color: var(--danger);
+  font-size: 12px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.log-link {
+  display: inline-block;
+  margin-top: 4px;
+  color: var(--accent);
+  font-size: 12px;
+}
+
 .progress-line {
   display: flex;
   align-items: center;

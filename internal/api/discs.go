@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"strconv"
 	"time"
 
 	"hanstheripper/internal/config"
@@ -62,6 +63,8 @@ type titleData struct {
 	RipError       string      `json:"rip_error,omitempty"`
 	RipLogPath     string      `json:"rip_log_path,omitempty"`
 	PubState       string      `json:"pub_state"`
+	PubError       string      `json:"pub_error,omitempty"`
+	PubLogPath     string      `json:"pub_log_path,omitempty"`
 	OutPath        string      `json:"out_path,omitempty"`
 	PublishedPath  string      `json:"published_path,omitempty"`
 	Tracks         []trackData `json:"tracks"`
@@ -138,6 +141,8 @@ func titleToData(title domain.Title, cfg config.Config) titleData {
 		RipError:       title.RipError,
 		RipLogPath:     title.RipLogPath,
 		PubState:       string(title.Pub),
+		PubError:       title.PubError,
+		PubLogPath:     title.PubLogPath,
 		OutPath:        title.OutPath,
 		PublishedPath:  title.PublishedPath,
 		Tracks:         []trackData{},
@@ -254,6 +259,50 @@ func (s *server) getDiscLog(w http.ResponseWriter, r *http.Request) {
 	}
 
 	content, err := os.ReadFile(disc.AnalyzeLogPath)
+	if err != nil {
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	w.Write(content)
+}
+
+// getTitleLog returns the raw log of the stage that failed for one title.
+func (s *server) getTitleLog(w http.ResponseWriter, r *http.Request) {
+	db, ok := s.requireStore(w)
+	if !ok {
+		return
+	}
+
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeError(w, http.StatusBadRequest, "invalid title id")
+		return
+	}
+	title, err := db.Title(r.Context(), id)
+	if err != nil {
+		if store.IsNotFound(err) {
+			writeError(w, http.StatusNotFound, "unknown title")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	path := ""
+	switch {
+	case title.Pub == domain.PubFailed:
+		path = title.PubLogPath
+	case title.Rip == domain.RipFailed:
+		path = title.RipLogPath
+	}
+	if path == "" {
+		writeError(w, http.StatusNotFound, "no failed log for this title")
+		return
+	}
+
+	content, err := os.ReadFile(path)
 	if err != nil {
 		writeError(w, http.StatusNotFound, err.Error())
 		return

@@ -16,6 +16,7 @@ import (
 type ripRunner struct {
 	outName string
 	lines   []string
+	stderr  []string
 	exit    int
 	err     error
 	gotCmd  execx.Cmd
@@ -35,6 +36,9 @@ func (r *ripRunner) Run(ctx context.Context, cmd execx.Cmd, sink execx.Sink) (ex
 	}
 	for _, line := range r.lines {
 		sink.Stdout([]byte(line))
+	}
+	for _, line := range r.stderr {
+		sink.Stderr([]byte(line))
 	}
 	return execx.Exit{Code: r.exit}, r.err
 }
@@ -103,7 +107,11 @@ func TestRipRunsOneTitle(t *testing.T) {
 }
 
 func TestRipReportsANonZeroExit(t *testing.T) {
-	runner := &ripRunner{outName: "title_t00.mkv", exit: 2}
+	runner := &ripRunner{
+		outName: "title_t00.mkv",
+		exit:    2,
+		stderr:  []string{"IFO file is damaged", "can't read the disc"},
+	}
 	driver := ripDriver(t, runner)
 
 	_, err := driver.Rip(context.Background(), RipRequest{
@@ -114,6 +122,9 @@ func TestRipReportsANonZeroExit(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "status 2") {
 		t.Fatalf("error = %v", err)
+	}
+	if !strings.Contains(err.Error(), "IFO file is damaged") || !strings.Contains(err.Error(), "can't read the disc") {
+		t.Fatalf("error does not carry the stderr tail: %v", err)
 	}
 }
 

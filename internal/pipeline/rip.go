@@ -497,6 +497,7 @@ func (w *ripper) streamProblem(title domain.Title, ripAll bool) domain.NeedsReas
 // attempts are left and becomes failed after the last one, so a title that
 // keeps failing ends up visible instead of being retried forever.
 func (w *ripper) failTitle(ctx context.Context, title domain.Title, logPath string, cause error) error {
+	recordLogError(logPath, cause)
 	message := cause.Error()
 	db := w.app.deps.Store
 

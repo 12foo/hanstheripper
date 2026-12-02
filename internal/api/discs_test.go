@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -183,6 +184,67 @@ func TestGetDiscLog(t *testing.T) {
 	}
 	if !strings.Contains(rec.Body.String(), "TINFO") {
 		t.Fatalf("body = %q", rec.Body.String())
+	}
+}
+
+func TestGetTitleLogReadsTheFailedStage(t *testing.T) {
+	handler, db, _ := discTestServer(t)
+	disc := saveTestDisc(t, db, "")
+	titles, err := db.Titles(context.Background(), disc.ID)
+	if err != nil {
+		t.Fatalf("Titles: %v", err)
+	}
+
+	ripLog := filepath.Join(t.TempDir(), "rip.log")
+	if err := os.WriteFile(ripLog, []byte("makemkv: PRGV:0,100,100\n"), 0o644); err != nil {
+		t.Fatalf("write rip log: %v", err)
+	}
+	if err := db.SetRipFailed(context.Background(), titles[0].ID, "scratched", ripLog); err != nil {
+		t.Fatalf("SetRipFailed: %v", err)
+	}
+
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet,
+		fmt.Sprintf("/api/titles/%d/log", titles[0].ID), nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), "makemkv") {
+		t.Fatalf("body = %q, want the rip log", rec.Body.String())
+	}
+
+	// Encoding and publishing share the pub log, and it wins once that stage
+	// failed.
+	encodeLog := filepath.Join(t.TempDir(), "encode.log")
+	if err := os.WriteFile(encodeLog, []byte("ffmpeg: conversion failed\n"), 0o644); err != nil {
+		t.Fatalf("write encode log: %v", err)
+	}
+	if err := db.SetEncodeFailed(context.Background(), titles[0].ID, "ffmpeg died", encodeLog); err != nil {
+		t.Fatalf("SetEncodeFailed: %v", err)
+	}
+
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet,
+		fmt.Sprintf("/api/titles/%d/log", titles[0].ID), nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), "ffmpeg") {
+		t.Fatalf("body = %q, want the encode log", rec.Body.String())
+	}
+
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/titles/9999/log", nil))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("unknown title status = %d, want 404", rec.Code)
+	}
+
+	// The payload carries the failure of the stage that failed, so the disc
+	// card can show it without reading the log first.
+	_, body := do(t, handler, http.MethodGet, "/api/discs/"+disc.ID, nil)
+	stored := body["titles"].([]any)[0].(map[string]any)
+	if stored["pub_error"] != "ffmpeg died" || stored["pub_log_path"] != encodeLog {
+		t.Errorf("title payload = %v", stored)
 	}
 }
 

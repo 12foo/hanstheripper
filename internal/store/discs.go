@@ -99,12 +99,15 @@ func (db *DB) SaveScan(ctx context.Context, disc domain.Disc, titles []domain.Ti
 	} else {
 		// The disc was seen before. Only the fields that a later scan can
 		// genuinely know are refreshed; the state and the titles belong to
-		// the work that was started for this disc.
+		// the work that was started for this disc. A successful scan also
+		// clears the error of an earlier failed one.
 		_, err = tx.ExecContext(ctx, `
-			UPDATE discs SET label = ?, format = ?, last_seen_at = ?, updated_at = ?
+			UPDATE discs SET label = ?, format = ?, last_seen_at = ?,
+				analyze_error = NULL, analyze_log_path = ?, updated_at = ?
 			WHERE id = ?`,
 			nullableString(disc.Label), string(disc.Format),
-			nullableString(formatTime(disc.LastSeenAt)), timestamp, disc.ID,
+			nullableString(formatTime(disc.LastSeenAt)),
+			nullableString(disc.AnalyzeLogPath), timestamp, disc.ID,
 		)
 		if err != nil {
 			return false, fmt.Errorf("store: save scan of %s: %w", disc.ID, err)
@@ -147,6 +150,29 @@ func (db *DB) Disc(ctx context.Context, id string) (*domain.Disc, error) {
 		return nil, fmt.Errorf("store: disc %s: %w", id, err)
 	}
 	return &disc, nil
+}
+
+// SetAnalyzeError records why the last analysis of a known disc failed. The
+// message stays on the row until a later scan succeeds, so the operator can
+// still read it after the scan itself has finished.
+func (db *DB) SetAnalyzeError(ctx context.Context, discID, message string) error {
+	if discID == "" {
+		return errors.New("store: disc id must not be empty")
+	}
+	result, err := db.sql.ExecContext(ctx, `
+		UPDATE discs SET analyze_error = ?, updated_at = ? WHERE id = ?`,
+		message, now(), discID)
+	if err != nil {
+		return fmt.Errorf("store: set analyze error of %s: %w", discID, err)
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("store: set analyze error of %s: %w", discID, err)
+	}
+	if affected == 0 {
+		return fmt.Errorf("store: disc %s: %w", discID, errNotFound)
+	}
+	return nil
 }
 
 // Titles returns the titles of a disc in a stable order.
@@ -285,7 +311,7 @@ func (db *DB) ResetDisc(ctx context.Context, discID string) error {
 		UPDATE discs SET
 			state = ?, state_reason = ?, kind = 'unknown', title = NULL, year = NULL,
 			tmdb_id = NULL, tmdb_json = NULL, show_id = NULL, season = NULL,
-			selection_rule = NULL, analyze_log_path = NULL, updated_at = ?
+			selection_rule = NULL, analyze_error = NULL, analyze_log_path = NULL, updated_at = ?
 		WHERE id = ?`,
 		string(domain.DiscNeedsInfo), string(domain.ReasonMapping), timestamp, discID,
 	); err != nil {

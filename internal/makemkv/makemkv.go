@@ -137,6 +137,7 @@ func (d *driver) Info(ctx context.Context, dev string, log io.Writer) (domain.Di
 
 	var lines []string
 	var keyMessage string
+	var stderrTail []string
 	exit, err := d.runner.Run(ctx, execx.Cmd{
 		Path: bin.Path,
 		Args: []string{"-r", "--minlength=0", "info", "dev:" + dev},
@@ -153,6 +154,7 @@ func (d *driver) Info(ctx context.Context, dev string, log io.Writer) (domain.Di
 			}
 		},
 		OnStderr: func(line []byte) {
+			stderrTail = appendStderrTail(stderrTail, string(line), stderrDetailLines)
 			if log != nil {
 				log.Write(line)
 				log.Write([]byte("\n"))
@@ -165,6 +167,10 @@ func (d *driver) Info(ctx context.Context, dev string, log io.Writer) (domain.Di
 	if exit.Code != 0 {
 		if keyMessage != "" {
 			return domain.DiscInfo{}, fmt.Errorf("%w: %s", ErrKeyRejected, keyMessage)
+		}
+		if detail := strings.Join(stderrTail, "; "); detail != "" {
+			return domain.DiscInfo{}, fmt.Errorf("makemkv: info %s: makemkvcon exited with status %d: %s",
+				dev, exit.Code, detail)
 		}
 		return domain.DiscInfo{}, fmt.Errorf("makemkv: info %s: makemkvcon exited with status %d", dev, exit.Code)
 	}
@@ -216,6 +222,7 @@ func (d *driver) Rip(ctx context.Context, req RipRequest) (RipResult, error) {
 	}
 
 	var keyMessage string
+	var stderrTail []string
 	exit, err := d.runner.Run(ctx, execx.Cmd{
 		Path: bin.Path,
 		Args: []string{
@@ -243,6 +250,7 @@ func (d *driver) Rip(ctx context.Context, req RipRequest) (RipResult, error) {
 			}
 		},
 		OnStderr: func(line []byte) {
+			stderrTail = appendStderrTail(stderrTail, string(line), stderrDetailLines)
 			logf(line)
 		},
 	})
@@ -252,6 +260,10 @@ func (d *driver) Rip(ctx context.Context, req RipRequest) (RipResult, error) {
 	if exit.Code != 0 {
 		if keyMessage != "" {
 			return RipResult{}, fmt.Errorf("%w: %s", ErrKeyRejected, keyMessage)
+		}
+		if detail := strings.Join(stderrTail, "; "); detail != "" {
+			return RipResult{}, fmt.Errorf("makemkv: rip %s title %d: makemkvcon exited with status %d: %s",
+				req.Dev, req.TitleIndex, exit.Code, detail)
 		}
 		return RipResult{}, fmt.Errorf("makemkv: rip %s title %d: makemkvcon exited with status %d",
 			req.Dev, req.TitleIndex, exit.Code)
@@ -269,6 +281,19 @@ func (d *driver) Rip(ctx context.Context, req RipRequest) (RipResult, error) {
 		return RipResult{}, fmt.Errorf("makemkv: rip %s title %d: %w", req.Dev, req.TitleIndex, err)
 	}
 	return RipResult{Path: path, SizeBytes: info.Size()}, nil
+}
+
+// stderrDetailLines is how many stderr lines are kept for the error message.
+// A failing makemkvcon explains itself in the last few lines; the whole log
+// would make the message unreadable in the interface.
+const stderrDetailLines = 10
+
+func appendStderrTail(tail []string, line string, limit int) []string {
+	tail = append(tail, line)
+	if len(tail) > limit {
+		tail = tail[len(tail)-limit:]
+	}
+	return tail
 }
 
 // parseRipProgress turns one PRGV record into a progress report. MakeMKV

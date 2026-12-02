@@ -179,10 +179,13 @@ A failed title and a disc record can be dealt with from the interface. Retrying 
 resets the stage that did not finish and gives it a fresh set of attempts; which stage is
 reset follows what is still on disk, so a publish that failed after a successful encode
 copies the file again instead of encoding it, and a title whose ripped file is gone is ripped
-again. Retrying a disc retries all of its failed titles. Deleting a disc removes its titles,
-its record, and its staging directory, so the same disc can be scanned and mapped again from
-scratch; files that were already published stay in the library. A disc with a title that is
-ripping, encoding, or publishing cannot be deleted.
+again. Retrying a disc retries all of its failed titles. A failed title shows the message of
+the stage that failed on its disc card, with a link to that stage's log. A failed rescan of a
+known disc stores the error on the disc row and shows it the same way; a failed scan of a new
+disc stays in the drive status because there is no disc row to attach it to. Deleting a disc
+removes its titles, its record, and its staging directory, so the same disc can be scanned
+and mapped again from scratch; files that were already published stay in the library. A disc
+with a title that is ripping, encoding, or publishing cannot be deleted.
 
 The dashboard shows CPU load, CPU temperature, memory use, and free space on the staging
 filesystem. The interface polls `GET /api/system` every few seconds while the dashboard is

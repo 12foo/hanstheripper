@@ -70,6 +70,7 @@ func New(opts Options) http.Handler {
 	mux.HandleFunc("GET /api/discs", s.listDiscs)
 	mux.HandleFunc("GET /api/discs/{id}", s.getDisc)
 	mux.HandleFunc("GET /api/discs/{id}/log", s.getDiscLog)
+	mux.HandleFunc("GET /api/titles/{id}/log", s.getTitleLog)
 	mux.HandleFunc("GET /api/discs/{id}/mapping", s.getDiscMapping)
 	mux.HandleFunc("PUT /api/discs/{id}/mapping", s.putDiscMapping)
 	mux.HandleFunc("POST /api/discs/{id}/mapping/lookup", s.lookupDiscTMDB)

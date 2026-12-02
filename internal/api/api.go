@@ -131,6 +131,8 @@ func writeJSON(w http.ResponseWriter, status int, body any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	if err := json.NewEncoder(w).Encode(body); err != nil {
-		slog.Default().Error("write response", "error", err)
+		// A client that closed the response, such as a browser tab leaving the
+		// event stream, is not a server fault.
+		slog.Default().Warn("write response", "error", err)
 	}
 }

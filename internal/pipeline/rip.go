@@ -39,6 +39,11 @@ type ripper struct {
 	// stable.
 	mu      sync.Mutex
 	indexes map[string]map[string]int
+
+	// spaceWaitDisc is the disc whose wait for staging space has already been
+	// reported. The worker asks again every poll interval, so only the
+	// transition into the wait is a warning and the repetition is debug.
+	spaceWaitDisc string
 }
 
 func newRipper(app *App) *ripper {
@@ -391,10 +396,22 @@ func (w *ripper) stagingHasRoom(ctx context.Context, discID string) (bool, error
 	}
 	need := largest + ripSpaceMargin
 	if free < need {
-		w.app.log.Warn("waiting for staging space",
-			"disc", discID, "free", free, "need", need)
+		w.mu.Lock()
+		first := w.spaceWaitDisc != discID
+		w.spaceWaitDisc = discID
+		w.mu.Unlock()
+		if first {
+			w.app.log.Warn("waiting for staging space",
+				"disc", discID, "free", free, "need", need)
+		} else {
+			w.app.log.Debug("still waiting for staging space",
+				"disc", discID, "free", free, "need", need)
+		}
 		return false, nil
 	}
+	w.mu.Lock()
+	w.spaceWaitDisc = ""
+	w.mu.Unlock()
 	return true, nil
 }
 

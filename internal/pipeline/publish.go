@@ -217,7 +217,7 @@ func (w *publisher) collision(ctx context.Context, title domain.Title, logPath s
 	if err := w.app.deps.Store.SetPublishFailed(ctx, title.ID, message, logPath); err != nil {
 		return err
 	}
-	w.app.log.Error("publish collision",
+	w.app.log.Warn("publish collision",
 		"disc", title.DiscID, "title", title.SourceFileName, "file", title.OutPath)
 	publishTitleEvent(w.app.Bus(), title.DiscID, title.ID)
 	return nil

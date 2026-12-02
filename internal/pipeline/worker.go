@@ -130,7 +130,7 @@ func (a *App) sweepOrphanedStaging(ctx context.Context) {
 				"disc", name, "dir", dir, "error", err)
 			continue
 		}
-		a.log.Info("removed orphaned staging directory", "disc", name, "dir", dir)
+		a.log.Warn("removed orphaned staging directory", "disc", name, "dir", dir)
 	}
 }
 

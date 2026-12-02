@@ -627,10 +627,14 @@ function languageFlag(code) {
 
 // trackText is one kept track or one line of the hidden list: the flag first,
 // then what the stream carries. An unknown or untagged language has no flag,
-// so its code stays visible; a known language is not spelled out twice.
-function trackText(track) {
-  const flag = languageFlag(track.language);
-  const language = flag || track.language || t('tracks.untagged');
+// so its code stays visible. A known language is not spelled out twice, except
+// in the hidden list: that list is where the operator looks for a language to
+// add to the configuration, so it shows the code beside the flag.
+function trackText(track, withLanguageCode) {
+  const code = String(track.language || '').trim();
+  const flag = languageFlag(code);
+  let language = flag || code || t('tracks.untagged');
+  if (withLanguageCode && flag && code) language = `${flag} ${code}`;
   const parts = [
     language,
     codecName(track.codec),
@@ -643,7 +647,8 @@ function trackText(track) {
 // HiddenTracks is the small control behind the kept streams. Opening it on
 // hover and on focus keeps the dropped languages out of the way without
 // hiding them from an operator who looks for them. The notice names the one
-// place that decides whether they are ripped.
+// place that decides whether they are ripped, and each line carries the
+// language code that goes there.
 const HiddenTracks = {
   view: ({ attrs }) => {
     const tracks = attrs.tracks || [];
@@ -663,7 +668,7 @@ const HiddenTracks = {
         m(
           'ul',
           { class: 'tracks__popup-list' },
-          tracks.map((track, index) => m('li', { key: index }, trackText(track))),
+          tracks.map((track, index) => m('li', { key: index }, trackText(track, true))),
         ),
         m('span', { class: 'tracks__popup-note' }, t('tracks.hiddenHint')),
       ]),

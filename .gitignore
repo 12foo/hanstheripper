@@ -14,8 +14,9 @@
 /completed/
 /makemkv/
 
-# Bundled third-party ffmpeg distribution (430 MB of binaries and HTML docs).
+# Bundled third-party ffmpeg distributions (binaries and HTML docs).
 /ffmpeg81/
+/ffmpeg702/
 
 # Local harness configuration.
 /.pi/

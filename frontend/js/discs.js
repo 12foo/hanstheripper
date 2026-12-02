@@ -23,6 +23,7 @@ import {
   Layout,
   Section,
   Spinner,
+  formatSize,
 } from './ui_components.js';
 
 const state = {
@@ -39,6 +40,11 @@ const state = {
   // buttons of that disc are disabled instead of sending the action twice.
   busy: {},
   actionError: null,
+  // system holds the host readouts: CPU load, CPU temperature, memory use,
+  // and free staging space. It is polled, not streamed: the pipeline does not
+  // produce these values, so there is no event that would push them.
+  system: null,
+  systemError: null,
 };
 
 function refresh() {
@@ -192,6 +198,91 @@ function formatTime(value) {
   return date.toLocaleString();
 }
 
+// The system readouts are polled every few seconds. The interval is long
+// enough that the request is noise for the server and short enough that a
+// running rip is visible while it happens.
+const systemPollMS = 5000;
+let systemPolling = false;
+let systemTimer = null;
+
+function pollSystem() {
+  if (!systemPolling) return;
+
+  api
+    .systemStatus()
+    .then((system) => {
+      state.system = system;
+      state.systemError = null;
+    })
+    .catch((error) => {
+      // The previous values stay on screen; a poll that failed once is not a
+      // reason to blank the readout.
+      state.systemError = error;
+    })
+    .finally(() => {
+      m.redraw();
+      // The next poll is scheduled only after this one settled, so a slow or
+      // failing request cannot pile requests up.
+      if (!systemPolling) return;
+      systemTimer = setTimeout(pollSystem, systemPollMS);
+    });
+}
+
+function startSystemPoll() {
+  if (systemPolling) return;
+  systemPolling = true;
+  pollSystem();
+}
+
+function stopSystemPoll() {
+  systemPolling = false;
+  clearTimeout(systemTimer);
+  systemTimer = null;
+}
+
+function fact(label, value) {
+  return m('div', { class: 'fact' }, [
+    m('span', { class: 'fact__label' }, label),
+    m('span', { class: 'fact__value' }, value),
+  ]);
+}
+
+function percent(value) {
+  return typeof value === 'number' ? `${value.toFixed(0)} %` : '—';
+}
+
+function celsius(value) {
+  return typeof value === 'number' ? `${value.toFixed(1)} °C` : '—';
+}
+
+function systemSection() {
+  const system = state.system || {};
+
+  const memory = system.memory_total_bytes
+    ? t('system.memoryValue', {
+        used: formatSize(system.memory_used_bytes),
+        total: formatSize(system.memory_total_bytes),
+      })
+    : '—';
+
+  const staging =
+    typeof system.staging_free_bytes === 'number'
+      ? t('system.stagingValue', { free: formatSize(system.staging_free_bytes) })
+      : '—';
+
+  return m(Section, { title: t('system.title'), description: t('system.description') }, [
+    m('div', { class: 'facts' }, [
+      fact(t('system.cpu'), percent(system.cpu_percent)),
+      fact(t('system.temperature'), celsius(system.cpu_temperature_c)),
+      fact(t('system.memory'), memory),
+      fact(t('system.staging'), staging),
+    ]),
+    state.systemError
+      ? m('p', { class: 'muted' }, t('system.unavailable'))
+      : null,
+  ]);
+}
+
 function driveSection() {
   const drive = state.drive;
   if (!drive) return null;
@@ -268,11 +359,16 @@ export const Dashboard = {
   oninit: () => {
     watch();
     refresh();
+    startSystemPoll();
+  },
+  onremove: () => {
+    stopSystemPoll();
   },
   view: () =>
     m(Layout, { title: t('nav.dashboard'), subtitle: t('page.dashboard.description') }, [
       m('div', { class: 'stack' }, [
         driveSection(),
+        systemSection(),
         m(Section, { title: t('discs.title'), description: t('discs.description') }, [
           state.actionError
             ? m(

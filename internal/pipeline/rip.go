@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"sync"
-	"syscall"
 	"time"
 
 	"hanstheripper/internal/config"
@@ -17,6 +16,7 @@ import (
 	"hanstheripper/internal/makemkv"
 	"hanstheripper/internal/mapping"
 	"hanstheripper/internal/store"
+	"hanstheripper/internal/sysstat"
 )
 
 // ripper runs MakeMKV for one title at a time.
@@ -587,9 +587,9 @@ func freeBytes(path string) (int64, error) {
 	if err := os.MkdirAll(path, 0o755); err != nil {
 		return 0, fmt.Errorf("staging directory %s: %w", path, err)
 	}
-	var stat syscall.Statfs_t
-	if err := syscall.Statfs(path, &stat); err != nil {
+	free, err := sysstat.FreeBytes(path)
+	if err != nil {
 		return 0, fmt.Errorf("staging directory %s: %w", path, err)
 	}
-	return int64(stat.Bavail) * int64(stat.Bsize), nil
+	return free, nil
 }

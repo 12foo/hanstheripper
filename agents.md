@@ -169,5 +169,13 @@ its record, and its staging directory, so the same disc can be scanned and mappe
 scratch; files that were already published stay in the library. A disc with a title that is
 ripping, encoding, or publishing cannot be deleted.
 
+The dashboard shows CPU load, CPU temperature, memory use, and free space on the staging
+filesystem. The interface polls `GET /api/system` every few seconds while the dashboard is
+open; the values are not streamed, because the pipeline does not produce them. The handler
+reads them from `/proc` and `/sys` on request, so one poll is a few small file reads and one
+`statfs`. The CPU temperature prefers the CPU's own package sensor and falls back to a board
+sensor; a machine without a readable sensor, and a staging directory that does not exist yet,
+show a dash instead of a number.
+
 The split and remap actions, the manual eject action, and the notes field are not written yet.
 The split and remap actions are deliberately not planned. Their endpoints answer 501.

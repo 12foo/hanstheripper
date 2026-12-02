@@ -12,6 +12,7 @@ import (
 	"hanstheripper/internal/config"
 	"hanstheripper/internal/pipeline"
 	"hanstheripper/internal/store"
+	"hanstheripper/internal/sysstat"
 )
 
 // Options is what the handler needs from the running server.
@@ -26,6 +27,10 @@ type Options struct {
 	ConfigPath string
 	// Store is the database the disc endpoints read.
 	Store *store.DB
+	// System reads the host readouts for the dashboard. A nil value reads
+	// the live host, which is what the server wants; tests point it at
+	// fixtures.
+	System *sysstat.Reader
 	// Shutdown is closed when the process is winding down. Handlers that hold
 	// a connection open for as long as the client keeps it, such as the event
 	// stream, return when it fires. http.Server.Shutdown does not cancel the
@@ -47,6 +52,9 @@ type server struct {
 
 // New returns the HTTP handler.
 func New(opts Options) http.Handler {
+	if opts.System == nil {
+		opts.System = sysstat.New(sysstat.Options{})
+	}
 	s := &server{opts: opts}
 
 	mux := http.NewServeMux()
@@ -68,6 +76,7 @@ func New(opts Options) http.Handler {
 	mux.HandleFunc("POST /api/discs/scan", s.scanDisc)
 	mux.HandleFunc("POST /api/hook/disc-inserted", s.scanDisc)
 	mux.HandleFunc("GET /api/drive", s.getDrive)
+	mux.HandleFunc("GET /api/system", s.getSystem)
 	mux.HandleFunc("GET /api/events", s.streamEvents)
 	mux.HandleFunc("POST /api/titles/{id}/retry", s.retryTitle)
 	mux.HandleFunc("POST /api/discs/{id}/retry", s.retryDisc)

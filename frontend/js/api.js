@@ -50,6 +50,9 @@ export const api = {
   driveStatus() {
     return request('GET', '/api/drive');
   },
+  systemStatus() {
+    return request('GET', '/api/system');
+  },
   listDiscs(state) {
     const query = state ? `?state=${encodeURIComponent(state)}` : '';
     return request('GET', `/api/discs${query}`);

@@ -33,6 +33,7 @@ import (
 	"hanstheripper/internal/makemkv"
 	"hanstheripper/internal/pipeline"
 	"hanstheripper/internal/store"
+	"hanstheripper/internal/sysstat"
 	"hanstheripper/internal/tmdb"
 )
 
@@ -171,6 +172,7 @@ func runServe(args []string) error {
 			Config:     cfgStore,
 			ConfigPath: *configPath,
 			Store:      db,
+			System:     sysstat.New(sysstat.Options{}),
 			// The stream handler returns when this fires, which is what lets
 			// Shutdown finish instead of waiting for its deadline while a
 			// browser holds the event stream open.

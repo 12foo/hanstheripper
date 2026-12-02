@@ -666,6 +666,7 @@ Implemented endpoints:
 ```
 GET    /api/healthz
 GET    /api/drive
+GET    /api/system
 GET    /api/config
 PUT    /api/config
 GET    /api/config/check-video-format
@@ -697,7 +698,7 @@ POST   /api/dev/simulate-disc
 
 The frontend has four views:
 
-- **Dashboard**: drive state, the last scan, and every disc that is not completed, with title
+- **Dashboard**: drive state, the last scan, the system readouts, and every disc that is not completed, with title
   rows, progress, retry, and delete.
 - **Review**: discs in `needs_info`, with the reason, prefilled mapping, stream selection, and
   the form that applies the whole mapping.
@@ -708,6 +709,15 @@ Progress and state changes arrive over a server-sent event stream. Events are hi
 client re-reads the affected API state after each one. Progress is throttled to about one
 update per second. A slow subscriber may lose events, which costs one refresh but not
 correctness.
+
+The system readouts are the exception to the stream. CPU load, CPU temperature, memory use,
+and free space on the staging filesystem are host values that the pipeline does not produce,
+so nothing would publish them as an event. The dashboard polls `GET /api/system` every five
+seconds while it is open. The handler reads a handful of small files under `/proc` and `/sys`
+and runs one `statfs`; a sample costs about 0.2 ms on the development machine, which is noise
+next to a rip or an encode. CPU load is the difference to the previous sample, so the first
+sample after start-up reports no percentage. A missing sensor and a staging directory that
+does not exist yet are absent values in the response, not errors.
 
 Shutdown closes the event streams explicitly. `http.Server.Shutdown` stops new connections and
 waits for running requests, but it does not cancel their contexts, and an event stream has no

@@ -142,8 +142,6 @@
   "disc.state.active": "In progress",
   "disc.state.done": "Done",
   "disc.state.error": "Error",
-  "disc.analyzeFailed": "Analysis failed",
-  "disc.viewLog": "View log",
   "reason.mapping": "Titles not assigned",
   "reason.stream_selection": "Stream selection required",
   "reason.single_long_title": "Single long title",

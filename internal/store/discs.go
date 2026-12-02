@@ -152,22 +152,25 @@ func (db *DB) Disc(ctx context.Context, id string) (*domain.Disc, error) {
 	return &disc, nil
 }
 
-// SetAnalyzeError records why the last analysis of a known disc failed. The
-// message stays on the row until a later scan succeeds, so the operator can
-// still read it after the scan itself has finished.
-func (db *DB) SetAnalyzeError(ctx context.Context, discID, message string) error {
+// TouchDisc refreshes a known disc after a scan recognised it by its hash.
+// The titles, the work, and the label stay as they are; only the format and
+// the last-seen time are refreshed, and an error from an earlier failed
+// analysis is cleared because the disc is picked up from the rows that are
+// already stored.
+func (db *DB) TouchDisc(ctx context.Context, discID string, format domain.Format, lastSeen time.Time) error {
 	if discID == "" {
 		return errors.New("store: disc id must not be empty")
 	}
 	result, err := db.sql.ExecContext(ctx, `
-		UPDATE discs SET analyze_error = ?, updated_at = ? WHERE id = ?`,
-		message, now(), discID)
+		UPDATE discs SET format = ?, last_seen_at = ?, analyze_error = NULL, updated_at = ?
+		WHERE id = ?`,
+		string(format), formatTime(lastSeen), now(), discID)
 	if err != nil {
-		return fmt.Errorf("store: set analyze error of %s: %w", discID, err)
+		return fmt.Errorf("store: touch disc %s: %w", discID, err)
 	}
 	affected, err := result.RowsAffected()
 	if err != nil {
-		return fmt.Errorf("store: set analyze error of %s: %w", discID, err)
+		return fmt.Errorf("store: touch disc %s: %w", discID, err)
 	}
 	if affected == 0 {
 		return fmt.Errorf("store: disc %s: %w", discID, errNotFound)

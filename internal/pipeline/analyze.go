@@ -155,34 +155,42 @@ func (w *analyzer) scan(ctx context.Context) error {
 		}
 	}
 
+	// A known disc already has its titles, streams, and work in the database.
+	// The hash is enough to recognise it, so the MakeMKV info run and the
+	// metadata lookup are skipped; only the pickup is recorded.
+	if known != nil {
+		now := time.Now().UTC()
+		if err := w.app.deps.Store.TouchDisc(ctx, known.ID, ident.format, now); err != nil {
+			return w.app.scanFailed(err)
+		}
+		w.app.setCurrentDisc(known.ID)
+		w.app.setScanDisc(known.ID)
+		releaseDrive()
+		w.app.log.Info("known disc inserted again",
+			"disc", known.ID, "label", known.Label, "format", ident.format)
+		w.app.deps.Bus.Publish(event.Event{
+			Type:   event.DiscChanged,
+			DiscID: known.ID,
+			At:     now,
+		})
+		return nil
+	}
+
 	logFile, logPath := openAnalyzeLog(cfg.StagingDir, ident.hash)
 	if logFile != nil {
 		defer logFile.Close()
-	}
-
-	// A failed scan of a disc that is already known is recorded on its row, so
-	// the error can be read next to the disc instead of only in the drive
-	// status. A disc that has no row yet has nowhere to carry it.
-	fail := func(err error) error {
-		if known != nil {
-			if recordErr := w.app.deps.Store.SetAnalyzeError(ctx, known.ID, err.Error()); recordErr != nil {
-				w.app.log.Warn("could not record the analysis error",
-					"disc", known.ID, "error", recordErr)
-			}
-		}
-		return w.app.scanFailed(err)
 	}
 
 	// The selection rule and the configured key belong in settings.conf before
 	// MakeMKV runs. With no configured key, an existing key, including a beta
 	// key fetched earlier, is left as it is.
 	if err := writeMakeMKVSettings(cfg, cfg.MakeMKVKey); err != nil {
-		return fail(fmt.Errorf("write the MakeMKV settings: %w", err))
+		return w.app.scanFailed(fmt.Errorf("write the MakeMKV settings: %w", err))
 	}
 
 	info, err := infoWithKeyRefresh(ctx, w.app, cfg, drv.Device(), logFile, cfg.InfoTimeout)
 	if err != nil {
-		return fail(fmt.Errorf("read title list: %w", err))
+		return w.app.scanFailed(fmt.Errorf("read title list: %w", err))
 	}
 
 	disc := domain.Disc{
@@ -217,12 +225,12 @@ func (w *analyzer) scan(ctx context.Context) error {
 		})
 	}
 	if len(titles) == 0 {
-		return fail(fmt.Errorf("the disc reported no titles"))
+		return w.app.scanFailed(fmt.Errorf("the disc reported no titles"))
 	}
 
 	created, err := w.app.deps.Store.SaveScan(ctx, disc, titles)
 	if err != nil {
-		return fail(err)
+		return w.app.scanFailed(err)
 	}
 	// The rip worker works only on the disc that is actually in the drive.
 	// A known disc inserted again is current too: its earlier rips may still

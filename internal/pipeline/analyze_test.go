@@ -6,7 +6,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -205,7 +204,8 @@ func TestAnalyzerScansAgainWithoutDuplicating(t *testing.T) {
 		Name:   "TESTDISC",
 		Titles: []domain.TitleInfo{{Index: 0, SourceFileName: "C1", Duration: 55 * time.Minute}},
 	}
-	app, db, _ := testScanApp(t, Drivers{MakeMKV: fakeMakeMKV{info: info}}, &fakeDrive{root: root})
+	calls := 0
+	app, db, _ := testScanApp(t, Drivers{MakeMKV: fakeMakeMKV{info: info, calls: &calls}}, &fakeDrive{root: root})
 
 	// Start the pipeline, wait for the startup scan, then ask for another
 	// scan and wait for it to finish.
@@ -239,15 +239,23 @@ func TestAnalyzerScansAgainWithoutDuplicating(t *testing.T) {
 	if len(titles) != 1 {
 		t.Fatalf("re-scan duplicated titles: %d", len(titles))
 	}
+	// The second scan recognises the hash and picks the stored rows up; it
+	// must not run the MakeMKV info pass again.
+	if calls != 1 {
+		t.Errorf("MakeMKV info ran %d times, want once", calls)
+	}
 }
 
-func TestAnalyzerRecordsAFailedRescanOnTheKnownDisc(t *testing.T) {
+// A known disc is picked up by its hash. The MakeMKV info pass is not run
+// again, even when it would fail, and the stored titles stay untouched.
+func TestAnalyzerPicksUpAKnownDiscWithoutRunningInfo(t *testing.T) {
 	root := writeDiscTree(t)
 	info := domain.DiscInfo{
 		Name:   "TESTDISC",
 		Titles: []domain.TitleInfo{{Index: 0, SourceFileName: "C1", Duration: 55 * time.Minute}},
 	}
-	app, db, _ := testScanApp(t, Drivers{MakeMKV: fakeMakeMKV{info: info}}, &fakeDrive{root: root})
+	calls := 0
+	app, db, _ := testScanApp(t, Drivers{MakeMKV: fakeMakeMKV{info: info, calls: &calls}}, &fakeDrive{root: root})
 
 	ctx := context.Background()
 	if err := newAnalyzer(app).scan(ctx); err != nil {
@@ -261,30 +269,19 @@ func TestAnalyzerRecordsAFailedRescanOnTheKnownDisc(t *testing.T) {
 	app.mu.Lock()
 	app.drivers.MakeMKV = fakeMakeMKV{err: errors.New("makemkv broke")}
 	app.mu.Unlock()
-	if err := newAnalyzer(app).scan(ctx); err == nil {
-		t.Fatal("the failed rescan reported no error")
-	}
-
-	disc, err := db.Disc(ctx, discs[0].ID)
-	if err != nil {
-		t.Fatalf("Disc: %v", err)
-	}
-	if !strings.Contains(disc.AnalyzeError, "makemkv broke") {
-		t.Errorf("analyze error = %q, want the failed rescan", disc.AnalyzeError)
-	}
-
-	app.mu.Lock()
-	app.drivers.MakeMKV = fakeMakeMKV{info: info}
-	app.mu.Unlock()
 	if err := newAnalyzer(app).scan(ctx); err != nil {
-		t.Fatalf("successful rescan: %v", err)
+		t.Fatalf("known disc scan: %v", err)
 	}
-	disc, err = db.Disc(ctx, discs[0].ID)
+	if calls != 1 {
+		t.Errorf("MakeMKV info ran %d times, want once", calls)
+	}
+
+	titles, err := db.Titles(ctx, discs[0].ID)
 	if err != nil {
-		t.Fatalf("Disc: %v", err)
+		t.Fatalf("Titles: %v", err)
 	}
-	if disc.AnalyzeError != "" {
-		t.Errorf("the successful rescan kept the error %q", disc.AnalyzeError)
+	if len(titles) != 1 || titles[0].SourceFileName != "C1" {
+		t.Errorf("the pickup changed the titles: %+v", titles)
 	}
 }
 

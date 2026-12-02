@@ -1036,14 +1036,6 @@ export const DiscCard = {
           m(Badge, { kind: stateBadgeKind(disc.state) }, t(`disc.state.${disc.state}`)),
         ]),
       ]),
-      disc.analyze_error
-        ? m(Banner, { kind: 'danger', title: t('disc.analyzeFailed') }, [
-            m('p', {}, disc.analyze_error),
-            disc.analyze_log_path
-              ? m(LogLink, { href: `/api/discs/${disc.id}/log`, label: t('disc.viewLog') })
-              : null,
-          ])
-        : null,
       children || null,
       attrs.hideTitles ? null : m(TitleTable, {
         titles: disc.titles,

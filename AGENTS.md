@@ -85,7 +85,10 @@ its validation, and the configuration editor work. The database schema is applie
 
 A disc can be scanned and mapped. A scan mounts the disc read-only with udisks, computes the
 identity hash from the navigation files, runs `makemkvcon -r --minlength=0 info`, and records
-the disc and its titles. A new movie disc is then looked up on TMDB with the Blu-ray disc
+the disc and its titles. A disc whose hash is already in the database is picked up from its
+stored titles: the scan refreshes its format and last-seen time and makes it current without
+running the MakeMKV info pass again. Only a new disc is read and recorded. A new movie disc
+is then looked up on TMDB with the Blu-ray disc
 name, the name MakeMKV reports, and the mount label, in the language `default_language`
 names. A movie is searched with the year from the disc name, then the year before it, then
 without a year, and is mapped automatically when exactly one hit confirms it: the longest
@@ -180,9 +183,9 @@ resets the stage that did not finish and gives it a fresh set of attempts; which
 reset follows what is still on disk, so a publish that failed after a successful encode
 copies the file again instead of encoding it, and a title whose ripped file is gone is ripped
 again. Retrying a disc retries all of its failed titles. A failed title shows the message of
-the stage that failed on its disc card, with a link to that stage's log. A failed rescan of a
-known disc stores the error on the disc row and shows it the same way; a failed scan of a new
-disc stays in the drive status because there is no disc row to attach it to. Deleting a disc
+the stage that failed on its disc card, with a link to that stage's log. A failed scan stays
+in the drive status; a disc that the hash identifies is picked up without another info run.
+Deleting a disc
 removes its titles, its record, and its staging directory, so the same disc can be scanned
 and mapped again from scratch; files that were already published stay in the library. A disc
 with a title that is ripping, encoding, or publishing cannot be deleted.

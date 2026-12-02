@@ -143,12 +143,13 @@ A scan does the following:
 3. Compute the identity hash.
 4. If the hash belongs to a completed disc that is still in the history, stop. The disc is
    not scanned again, its titles are not rewritten, and its last-seen time is not changed.
-5. Otherwise run `makemkvcon -r --minlength=0 info` and record the titles and streams.
-6. Insert a new disc as `needs_info` with reason `mapping`, or refresh the label, format, and
-   last-seen time of an existing unfinished disc without touching its titles or work.
-7. For a new disc, look up its name on TMDB and apply the automatic mapping when the metadata
-   confirms a movie. A television disc is not looked up automatically; it waits in review. A
-   disc that is already known is not looked up again.
+5. If the hash belongs to an unfinished disc, refresh its format and last-seen time, make it
+   the current disc, and stop. Its stored titles, streams, and work are reused without another
+   `makemkvcon -r --minlength=0 info` run.
+6. Otherwise run `makemkvcon -r --minlength=0 info` and record the titles and streams.
+7. Insert the new disc as `needs_info` with reason `mapping`, then look up its name on TMDB and
+   apply the automatic mapping when the metadata confirms a movie. A television disc is not
+   looked up automatically; it waits in review.
 
 There is no provisional identity fallback. A failed mount, an unreadable navigation file, or
 a failed MakeMKV info run is reported as a scan error in the drive status. No disc record is
@@ -420,8 +421,7 @@ updates it inside the transaction that changes a title, so it cannot diverge.
 - `active`: at least one produced title has started but not finished.
 - `done`: every produced title is `published` or `skipped`.
 - `analyzing` and `error` are defined in the schema but are not currently set by the
-  pipeline. A failed scan is shown in the drive status. A failed rescan of a disc that is
-  already known also records the error on that disc row, where the disc card shows it.
+  pipeline. A failed scan is shown in the drive status.
 
 A failed title keeps the disc `active` until the operator retries the title or deletes the
 disc. This keeps the staging files available for a retry.
@@ -625,9 +625,8 @@ configuration does not currently reject overlapping paths.
 - Each rip, encode, and publish half allows three attempts. A failed title records a message
   and a log path. The disc card shows the message of the failed stage and links to that
   stage's log through `GET /api/titles/{id}/log`, so the process output can be read without
-  finding the staging directory. A failed rescan of a known disc records its error on the disc
-  row; a failed scan of a new disc stays in the drive status because there is no row to
-  attach it to.
+  finding the staging directory. A failed scan stays in the drive status; a disc that the
+  hash identifies is picked up without another info run.
 - Retrying a title resets the stage that did not finish. A failed publish reuses an existing
   encoded file when possible. Without it the title is encoded again; without the ripped file
   it is ripped again.

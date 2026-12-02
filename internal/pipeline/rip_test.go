@@ -135,6 +135,10 @@ func (d *ripDrive) Present(ctx context.Context) (bool, error) {
 	return d.present, nil
 }
 
+// Media answers what the status readout asks. The fake has no udev database,
+// so it reports the same thing as Present.
+func (d *ripDrive) Media(ctx context.Context) (bool, error) { return d.Present(ctx) }
+
 func (d *ripDrive) WithMount(ctx context.Context, fn func(root string) error) error {
 	return fn(d.root)
 }

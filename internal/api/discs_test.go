@@ -13,12 +13,20 @@ import (
 
 	"hanstheripper/internal/config"
 	"hanstheripper/internal/domain"
+	"hanstheripper/internal/drive"
 	"hanstheripper/internal/event"
 	"hanstheripper/internal/pipeline"
 	"hanstheripper/internal/store"
 )
 
 func discTestServer(t *testing.T) (http.Handler, *store.DB, *pipeline.App) {
+	t.Helper()
+	return discTestServerWithDrive(t, nil)
+}
+
+// discTestServerWithDrive is discTestServer with a drive the caller supplies,
+// so a test can see which checks the API runs against it.
+func discTestServerWithDrive(t *testing.T, drv drive.Drive) (http.Handler, *store.DB, *pipeline.App) {
 	t.Helper()
 
 	db, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
@@ -32,6 +40,7 @@ func discTestServer(t *testing.T) (http.Handler, *store.DB, *pipeline.App) {
 		Config: config.NewStore(cfg),
 		Store:  db,
 		Bus:    event.New(),
+		Drive:  drv,
 	})
 
 	handler := New(Options{App: app, Config: config.NewStore(cfg), Store: db})
@@ -275,6 +284,46 @@ func TestDriveWithoutADrive(t *testing.T) {
 	}
 	if body["present_error"] == "" {
 		t.Fatal("no reason was reported for the missing drive")
+	}
+}
+
+// readoutDrive answers the two presence checks with different results, so a
+// test can see which one the readout used.
+type readoutDrive struct {
+	opened int
+}
+
+func (d *readoutDrive) Device() string { return "/dev/fake" }
+
+func (d *readoutDrive) Present(ctx context.Context) (bool, error) {
+	d.opened++
+	return true, nil
+}
+
+func (d *readoutDrive) Media(ctx context.Context) (bool, error) { return true, nil }
+
+func (d *readoutDrive) WithMount(ctx context.Context, fn func(root string) error) error {
+	return nil
+}
+
+func (d *readoutDrive) Eject(ctx context.Context) error { return nil }
+
+// TestDriveStatusDoesNotOpenTheDevice guards the reason the readout asks udev:
+// opening the block device makes many drives load the tray, which pulls a disc
+// that was just ejected back in.
+func TestDriveStatusDoesNotOpenTheDevice(t *testing.T) {
+	drv := &readoutDrive{}
+	handler, _, _ := discTestServerWithDrive(t, drv)
+
+	rec, body := do(t, handler, http.MethodGet, "/api/drive", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if body["present"] != true {
+		t.Fatalf("present = %v, want true", body["present"])
+	}
+	if drv.opened != 0 {
+		t.Fatalf("the readout asked the device %d times", drv.opened)
 	}
 }
 

@@ -9,6 +9,7 @@ package drive
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -23,8 +24,16 @@ type Drive interface {
 	Device() string
 
 	// Present reports whether a disc is in the drive. It does not attempt to
-	// read or identify the disc.
+	// read or identify the disc. It asks the device itself, which opens it,
+	// so it is the check for the steps that act on a disc. A status readout
+	// uses Media instead.
 	Present(ctx context.Context) (bool, error)
+
+	// Media reports whether a disc is in the drive without opening it. It
+	// reads the udev database, which the kernel's media-change events keep
+	// current. Opening an optical device makes many drives load the tray, so
+	// a readout that used Present would pull an ejected disc back in.
+	Media(ctx context.Context) (bool, error)
 
 	// WithMount mounts the disc read-only, calls fn with the mount root, and
 	// unmounts it afterwards even when fn fails. fn must not outlive the
@@ -81,6 +90,46 @@ func isNoMedium(message string) bool {
 	message = strings.ToLower(message)
 	return strings.Contains(message, "no medium") ||
 		strings.Contains(message, "medium not present")
+}
+
+// Media implements Drive. Only the properties are read: udevadm queries the
+// database, not the drive, so an open tray stays open.
+func (d *device) Media(ctx context.Context) (bool, error) {
+	out, err := run(ctx, "udevadm", "info", "--query=property", "--name", d.path)
+	if err != nil {
+		return false, fmt.Errorf("drive %s: query media: %w", d.path, err)
+	}
+	present, err := parseUdevMedia(out)
+	if err != nil {
+		return false, fmt.Errorf("drive %s: query media: %w", d.path, err)
+	}
+	return present, nil
+}
+
+// parseUdevMedia reads the properties udevadm prints. ID_CDROM marks the
+// device as an optical drive, and ID_CDROM_MEDIA is set only while a disc is
+// in it, so a drive without that property is empty. A device the database
+// does not know as an optical drive is an error rather than an empty drive:
+// the answer would otherwise hide a wrong device path.
+func parseUdevMedia(output string) (bool, error) {
+	optical := false
+	present := false
+	for _, line := range strings.Split(output, "\n") {
+		key, value, ok := strings.Cut(strings.TrimSpace(line), "=")
+		if !ok {
+			continue
+		}
+		switch key {
+		case "ID_CDROM":
+			optical = value != ""
+		case "ID_CDROM_MEDIA":
+			present = value != ""
+		}
+	}
+	if !optical {
+		return false, errors.New("the udev database does not describe it as an optical drive")
+	}
+	return present, nil
 }
 
 // WithMount implements Drive. An already mounted device is used where it is

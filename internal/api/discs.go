@@ -346,7 +346,9 @@ func (s *server) getDrive(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 
-	present, err := drv.Present(ctx)
+	// Media, not Present: opening the device makes many drives load the tray,
+	// which would pull a disc that was just ejected back in.
+	present, err := drv.Media(ctx)
 	if err != nil {
 		result.PresentError = err.Error()
 	}

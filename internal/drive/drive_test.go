@@ -161,6 +161,77 @@ func TestPresentReportsOtherBlockdevFailures(t *testing.T) {
 	}
 }
 
+func TestMediaReadsTheUdevDatabase(t *testing.T) {
+	cases := []struct {
+		name    string
+		script  string
+		want    bool
+		wantErr bool
+	}{
+		{
+			name:   "disc in the drive",
+			script: `printf 'ID_CDROM=1\nID_CDROM_DVD=1\nID_CDROM_MEDIA=1\n'`,
+			want:   true,
+		},
+		{
+			name:   "empty drive",
+			script: `printf 'ID_CDROM=1\nID_CDROM_DVD=1\n'`,
+			want:   false,
+		},
+		{
+			name:    "not an optical drive",
+			script:  `printf 'ID_FS_TYPE=ext4\n'`,
+			wantErr: true,
+		},
+		{
+			name:    "udevadm fails",
+			script:  `echo "udevadm: device not found" >&2; exit 1`,
+			wantErr: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			fakeTool(t, dir, "udevadm", tc.script)
+			prependPath(t, dir)
+
+			drv, _ := Open("/dev/fake")
+			present, err := drv.Media(context.Background())
+			if tc.wantErr {
+				if err == nil {
+					t.Fatal("Media hid a failure")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Media: %v", err)
+			}
+			if present != tc.want {
+				t.Fatalf("Media = %v, want %v", present, tc.want)
+			}
+		})
+	}
+}
+
+// TestMediaDoesNotAskTheDevice guards the reason Media exists: opening the
+// block device makes a drive with an open tray load the disc again.
+func TestMediaDoesNotAskTheDevice(t *testing.T) {
+	dir := t.TempDir()
+	log := filepath.Join(dir, "calls.log")
+	fakeTool(t, dir, "udevadm", `printf 'ID_CDROM=1\n'`)
+	fakeTool(t, dir, "blockdev", `echo "$@" >> `+log+`; echo 12345`)
+	prependPath(t, dir)
+
+	drv, _ := Open("/dev/fake")
+	if _, err := drv.Media(context.Background()); err != nil {
+		t.Fatalf("Media: %v", err)
+	}
+	if calls, err := os.ReadFile(log); err == nil {
+		t.Fatalf("Media asked the device: %s", calls)
+	}
+}
+
 func TestEjectRunsEject(t *testing.T) {
 	dir := t.TempDir()
 	log := filepath.Join(dir, "calls.log")

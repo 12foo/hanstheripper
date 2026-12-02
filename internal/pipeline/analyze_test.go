@@ -26,6 +26,10 @@ func (d fakeDrive) Device() string { return "/dev/fake" }
 
 func (d fakeDrive) Present(ctx context.Context) (bool, error) { return !d.empty, nil }
 
+// Media answers what the status readout asks. The fake has no udev database,
+// so it reports the same thing as Present.
+func (d fakeDrive) Media(ctx context.Context) (bool, error) { return d.Present(ctx) }
+
 func (d fakeDrive) WithMount(ctx context.Context, fn func(root string) error) error {
 	return fn(d.root)
 }

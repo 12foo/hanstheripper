@@ -204,7 +204,7 @@ func (w *analyzer) tryMovie(ctx context.Context, disc domain.Disc, info domain.D
 		if ctx.Err() != nil {
 			return false
 		}
-		hits, err := client.SearchMovie(ctx, search.name, search.year, cfg.MetadataLanguage)
+		hits, err := client.SearchMovie(ctx, search.name, search.year, cfg.DefaultLanguage)
 		if err != nil {
 			w.app.log.Warn("TMDB movie search failed", "disc", disc.ID,
 				"query", search.name, "year", search.year, "error", err)
@@ -229,7 +229,7 @@ func (w *analyzer) tryMovie(ctx context.Context, disc domain.Disc, info domain.D
 			seen[hit.TMDBID] = true
 			details++
 
-			movie, err := client.Movie(ctx, hit.TMDBID, cfg.MetadataLanguage)
+			movie, err := client.Movie(ctx, hit.TMDBID, cfg.DefaultLanguage)
 			if err != nil {
 				w.app.log.Warn("TMDB movie lookup failed", "disc", disc.ID, "tmdb_id", hit.TMDBID, "error", err)
 				logMetadata(logFile, "metadata: movie %d failed: %v", hit.TMDBID, err)
@@ -292,7 +292,7 @@ func (w *analyzer) tryMovie(ctx context.Context, disc domain.Disc, info domain.D
 // reports whether a mapping was written.
 func (w *analyzer) tryShow(ctx context.Context, disc domain.Disc, info domain.DiscInfo, titles []domain.Title, cfg config.Config, candidate metadataCandidate, logFile *os.File) bool {
 	client := w.app.Metadata()
-	hits, err := client.SearchShow(ctx, candidate.Name, cfg.MetadataLanguage)
+	hits, err := client.SearchShow(ctx, candidate.Name, cfg.DefaultLanguage)
 	if err != nil {
 		w.app.log.Warn("TMDB show search failed", "disc", disc.ID, "query", candidate.Name, "error", err)
 		logMetadata(logFile, "metadata: show search failed: %v", err)
@@ -337,17 +337,17 @@ func (w *analyzer) tryShow(ctx context.Context, disc domain.Disc, info domain.Di
 			showID = cached.ID
 		}
 
-		season := domain.Season{Number: seasonNumber, Language: cfg.MetadataLanguage}
+		season := domain.Season{Number: seasonNumber, Language: cfg.DefaultLanguage}
 		cached := false
 		if showID != 0 {
-			season, cached, err = w.app.deps.Store.Season(ctx, showID, seasonNumber, cfg.MetadataLanguage)
+			season, cached, err = w.app.deps.Store.Season(ctx, showID, seasonNumber, cfg.DefaultLanguage)
 			if err != nil {
 				w.app.log.Warn("could not read the cached season", "disc", disc.ID, "error", err)
 				continue
 			}
 		}
 		if !cached {
-			season, err = client.Season(ctx, hit.TMDBID, seasonNumber, cfg.MetadataLanguage)
+			season, err = client.Season(ctx, hit.TMDBID, seasonNumber, cfg.DefaultLanguage)
 			if err != nil {
 				w.app.log.Warn("TMDB season lookup failed",
 					"disc", disc.ID, "tmdb_id", hit.TMDBID, "season", seasonNumber, "error", err)

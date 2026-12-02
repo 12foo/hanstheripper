@@ -15,7 +15,7 @@ import m from './mithril.js';
 // Every language that has a file in frontend/i18n/. The label is written in
 // the language itself, so that a reader can find their own in the switch. The
 // codes are language tags rather than bare languages, because the same tag is
-// what the metadata_language setting holds and what TMDB expects.
+// what the default_language setting holds and what TMDB expects.
 export const languages = [
   { code: 'en-US', label: 'English' },
   { code: 'de-DE', label: 'Deutsch' },
@@ -67,11 +67,27 @@ function remember(code) {
   }
 }
 
+// configLanguage asks the server for the configured default language. A server
+// that cannot answer, and a language this build has no catalogue for, leave
+// the caller on the fallback.
+async function configLanguage() {
+  try {
+    const response = await fetch('/api/language', { headers: { accept: 'application/json' } });
+    if (!response.ok) return null;
+    const data = await response.json();
+    return match(data.default_language);
+  } catch {
+    return null;
+  }
+}
+
 // A choice made in the switch wins. Otherwise the browser's preferences are
 // tried in order, and the first one that names a language we have is used.
-// The switch has stored bare language codes in the past, which the base
-// language match still reads, so an existing choice survives the change.
-function detect() {
+// When neither names one, the default language from the configuration decides,
+// so the interface comes up in the language the rest of the library uses. The
+// switch has stored bare language codes in the past, which the base language
+// match still reads, so an existing choice survives the change.
+async function detect() {
   const code = match(stored());
   if (code) return code;
 
@@ -82,7 +98,8 @@ function detect() {
     const candidate = match(preference);
     if (candidate) return candidate;
   }
-  return fallbackCode;
+
+  return (await configLanguage()) ?? fallbackCode;
 }
 
 async function fetchCatalog(code) {
@@ -145,7 +162,7 @@ export async function setLanguage(code) {
 // init picks the language and loads the catalogues. It never rejects, so a
 // browser that cannot fetch the files still gets a working interface.
 export async function init() {
-  currentCode = detect();
+  currentCode = await detect();
   announce();
 
   const results = await Promise.allSettled([load(fallbackCode), load(currentCode)]);

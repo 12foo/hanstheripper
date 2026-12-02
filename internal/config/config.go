@@ -84,12 +84,14 @@ type Config struct {
 	// rejects the stored key. An empty value leaves whatever key is already in
 	// settings.conf in place, so a fetched beta key survives a restart.
 	MakeMKVKey string `toml:"makemkv_key"`
-	// MetadataLanguage is the language the automatic lookup asks TMDB for. It
-	// is a TMDB language tag, an ISO 639-1 language with an optional region,
-	// for example "en-US" or "de-DE". The titles it stores, and the library
-	// paths built from them, are in this language. The manual search in the
-	// review view uses the interface language instead.
-	MetadataLanguage string `toml:"metadata_language"`
+	// DefaultLanguage is the language the interface starts in when neither a
+	// stored choice nor the browser names one, and the language the automatic
+	// lookup asks TMDB for. It is a TMDB language tag, an ISO 639-1 language
+	// with an optional region, for example "en-US" or "de-DE". The titles the
+	// lookup stores, and the library paths built from them, are in this
+	// language. The manual search in the review view uses the interface
+	// language instead.
+	DefaultLanguage string `toml:"default_language"`
 
 	// Behaviour.
 	MinTitleSeconds int  `toml:"min_title_seconds"`
@@ -135,12 +137,12 @@ func Default() Config {
 
 		Drive: "/dev/sr0",
 
-		MakeMKVCon:       tool.Resolve("makemkvcon", "/usr/bin/makemkvcon"),
-		MakeMKVHome:      filepath.Join(base, "makemkv"),
-		FFmpeg:           tool.Resolve("ffmpeg", "/usr/bin/ffmpeg"),
-		FFprobe:          tool.Resolve("ffprobe", "/usr/bin/ffprobe"),
-		TMDBAPIKey:       "",
-		MetadataLanguage: "en-US",
+		MakeMKVCon:      tool.Resolve("makemkvcon", "/usr/bin/makemkvcon"),
+		MakeMKVHome:     filepath.Join(base, "makemkv"),
+		FFmpeg:          tool.Resolve("ffmpeg", "/usr/bin/ffmpeg"),
+		FFprobe:         tool.Resolve("ffprobe", "/usr/bin/ffprobe"),
+		TMDBAPIKey:      "",
+		DefaultLanguage: "en-US",
 
 		MinTitleSeconds: 600,
 		EncodeWorkers:   1,
@@ -191,7 +193,7 @@ func (c *Config) Normalize() {
 	c.FFmpeg = strings.TrimSpace(c.FFmpeg)
 	c.FFprobe = strings.TrimSpace(c.FFprobe)
 	c.MakeMKVKey = strings.TrimSpace(c.MakeMKVKey)
-	c.MetadataLanguage = NormalizeLanguageTag(c.MetadataLanguage)
+	c.DefaultLanguage = NormalizeLanguageTag(c.DefaultLanguage)
 
 	c.AudioLangs = lang.CanonicalAll(c.AudioLangs)
 	c.SubtitleLangs = lang.CanonicalAll(c.SubtitleLangs)
@@ -280,8 +282,8 @@ func (c Config) Validate() error {
 	if c.MakeMKVKey != "" && strings.ContainsAny(c.MakeMKVKey, "\r\n") {
 		add("makemkv_key must not contain a line break")
 	}
-	if !languageTagPattern.MatchString(c.MetadataLanguage) {
-		add("metadata_language: %v", ValidateLanguageTag(c.MetadataLanguage))
+	if !languageTagPattern.MatchString(c.DefaultLanguage) {
+		add("default_language: %v", ValidateLanguageTag(c.DefaultLanguage))
 	}
 	if c.EncodeWorkers < 1 {
 		add("encode_workers must be at least 1")

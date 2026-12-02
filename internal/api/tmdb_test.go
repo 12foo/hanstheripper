@@ -161,8 +161,8 @@ func TestTMDBSearchFallsBackToTheConfiguredLanguage(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, body = %v", rec.Code, body)
 	}
-	if len(languages) != 1 || languages[0] != config.Default().MetadataLanguage {
-		t.Fatalf("languages = %v, want the configured %q", languages, config.Default().MetadataLanguage)
+	if len(languages) != 1 || languages[0] != config.Default().DefaultLanguage {
+		t.Fatalf("languages = %v, want the configured %q", languages, config.Default().DefaultLanguage)
 	}
 }
 

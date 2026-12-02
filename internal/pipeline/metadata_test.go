@@ -101,7 +101,7 @@ func TestAnalyzerLooksUpInTheConfiguredLanguage(t *testing.T) {
 		languages: &languages,
 	}
 	app, db, cfg := testScanApp(t, Drivers{MakeMKV: fakeMakeMKV{info: info}, Metadata: metadata}, &fakeDrive{root: root})
-	cfg.MetadataLanguage = "de-DE"
+	cfg.DefaultLanguage = "de-DE"
 	app.deps.Config.Set(cfg)
 
 	ctx := context.Background()

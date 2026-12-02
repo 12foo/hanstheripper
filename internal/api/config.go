@@ -38,8 +38,10 @@ type configData struct {
 	MakeMKVKey  string `json:"makemkv_key"`
 	MakeMKVSet  bool   `json:"makemkv_key_set"`
 
-	// MetadataLanguage is the language the automatic lookup stores titles in.
-	MetadataLanguage string `json:"metadata_language"`
+	// DefaultLanguage is the language the interface starts in when nothing
+	// more specific is known, and the language the automatic lookup stores
+	// titles in.
+	DefaultLanguage string `json:"default_language"`
 
 	MinTitleSeconds int  `json:"min_title_seconds"`
 	EncodeWorkers   int  `json:"encode_workers"`
@@ -151,6 +153,16 @@ func (s *server) currentConfig() config.Config {
 		return config.Config{}
 	}
 	return s.opts.Config.Current()
+}
+
+// getLanguage answers the default language alone. The interface asks for it
+// before its first render, and that start-up step needs nothing else from the
+// configuration. A server without a readable configuration answers with an
+// empty value, which the interface reads as "no preference".
+func (s *server) getLanguage(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]string{
+		"default_language": s.currentConfig().DefaultLanguage,
+	})
 }
 
 func toolStatusOf(c config.Config) toolStatus {
@@ -361,29 +373,29 @@ func configToData(c config.Config) configData {
 	}
 
 	return configData{
-		DBPath:           c.DBPath,
-		StagingDir:       c.StagingDir,
-		MoviesRoot:       c.MoviesRoot,
-		TVRoot:           c.TVRoot,
-		Device:           c.Drive,
-		MakeMKVCon:       c.MakeMKVCon,
-		MakeMKVHome:      c.MakeMKVHome,
-		FFmpeg:           c.FFmpeg,
-		FFprobe:          c.FFprobe,
-		TMDBAPIKey:       "",
-		TMDBKeySet:       c.TMDBAPIKey != "",
-		MakeMKVKey:       "",
-		MakeMKVSet:       c.MakeMKVKey != "",
-		MetadataLanguage: c.MetadataLanguage,
-		MinTitleSeconds:  c.MinTitleSeconds,
-		EncodeWorkers:    c.EncodeWorkers,
-		RipAllStreams:    c.RipAllStreams,
-		AudioLangs:       c.AudioLangs,
-		SubtitleLangs:    c.SubtitleLangs,
-		ProbeTimeout:     config.FormatDuration(c.ProbeTimeout),
-		InfoTimeout:      config.FormatDuration(c.InfoTimeout),
-		RipTimeout:       config.FormatDuration(c.RipTimeout),
-		EncodeTimeout:    config.FormatDuration(c.EncodeTimeout),
+		DBPath:          c.DBPath,
+		StagingDir:      c.StagingDir,
+		MoviesRoot:      c.MoviesRoot,
+		TVRoot:          c.TVRoot,
+		Device:          c.Drive,
+		MakeMKVCon:      c.MakeMKVCon,
+		MakeMKVHome:     c.MakeMKVHome,
+		FFmpeg:          c.FFmpeg,
+		FFprobe:         c.FFprobe,
+		TMDBAPIKey:      "",
+		TMDBKeySet:      c.TMDBAPIKey != "",
+		MakeMKVKey:      "",
+		MakeMKVSet:      c.MakeMKVKey != "",
+		DefaultLanguage: c.DefaultLanguage,
+		MinTitleSeconds: c.MinTitleSeconds,
+		EncodeWorkers:   c.EncodeWorkers,
+		RipAllStreams:   c.RipAllStreams,
+		AudioLangs:      c.AudioLangs,
+		SubtitleLangs:   c.SubtitleLangs,
+		ProbeTimeout:    config.FormatDuration(c.ProbeTimeout),
+		InfoTimeout:     config.FormatDuration(c.InfoTimeout),
+		RipTimeout:      config.FormatDuration(c.RipTimeout),
+		EncodeTimeout:   config.FormatDuration(c.EncodeTimeout),
 		Encode: encodeData{
 			Video:      videoData{Format: c.Encode.Video.Format},
 			CustomArgs: c.Encode.CustomArgs,
@@ -401,23 +413,23 @@ func configToData(c config.Config) configData {
 // read as "no limit" in the config file.
 func (d configData) toConfig() (config.Config, []string) {
 	cfg := config.Config{
-		DBPath:           d.DBPath,
-		StagingDir:       d.StagingDir,
-		MoviesRoot:       d.MoviesRoot,
-		TVRoot:           d.TVRoot,
-		Drive:            d.Device,
-		MakeMKVCon:       d.MakeMKVCon,
-		MakeMKVHome:      d.MakeMKVHome,
-		FFmpeg:           d.FFmpeg,
-		FFprobe:          d.FFprobe,
-		TMDBAPIKey:       d.TMDBAPIKey,
-		MakeMKVKey:       d.MakeMKVKey,
-		MetadataLanguage: d.MetadataLanguage,
-		MinTitleSeconds:  d.MinTitleSeconds,
-		EncodeWorkers:    d.EncodeWorkers,
-		RipAllStreams:    d.RipAllStreams,
-		AudioLangs:       d.AudioLangs,
-		SubtitleLangs:    d.SubtitleLangs,
+		DBPath:          d.DBPath,
+		StagingDir:      d.StagingDir,
+		MoviesRoot:      d.MoviesRoot,
+		TVRoot:          d.TVRoot,
+		Drive:           d.Device,
+		MakeMKVCon:      d.MakeMKVCon,
+		MakeMKVHome:     d.MakeMKVHome,
+		FFmpeg:          d.FFmpeg,
+		FFprobe:         d.FFprobe,
+		TMDBAPIKey:      d.TMDBAPIKey,
+		MakeMKVKey:      d.MakeMKVKey,
+		DefaultLanguage: d.DefaultLanguage,
+		MinTitleSeconds: d.MinTitleSeconds,
+		EncodeWorkers:   d.EncodeWorkers,
+		RipAllStreams:   d.RipAllStreams,
+		AudioLangs:      d.AudioLangs,
+		SubtitleLangs:   d.SubtitleLangs,
 		Encode: config.Encode{
 			Video:      config.Video{Format: d.Encode.Video.Format},
 			CustomArgs: d.Encode.CustomArgs,

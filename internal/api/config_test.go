@@ -101,8 +101,8 @@ func TestGetConfigMasksSecret(t *testing.T) {
 	if got := data["makemkv_key_set"]; got != true {
 		t.Errorf("makemkv_key_set = %v, want true", got)
 	}
-	if got := data["metadata_language"]; got != "en-US" {
-		t.Errorf("metadata_language = %v, want en-US", got)
+	if got := data["default_language"]; got != "en-US" {
+		t.Errorf("default_language = %v, want en-US", got)
 	}
 	if got := body["restart_required"]; got != false {
 		t.Errorf("restart_required = %v, want false", got)
@@ -193,7 +193,7 @@ func TestPutConfigWritesAndKeepsStoredKey(t *testing.T) {
 	}
 }
 
-func TestPutConfigRoundTripsMetadataLanguage(t *testing.T) {
+func TestPutConfigRoundTripsDefaultLanguage(t *testing.T) {
 	cfg := runningConfig(t)
 	path := filepath.Join(t.TempDir(), "hanstheripper.toml")
 	if err := config.WriteFile(path, cfg); err != nil {
@@ -202,7 +202,7 @@ func TestPutConfigRoundTripsMetadataLanguage(t *testing.T) {
 	handler := newHandler(t, cfg, path)
 
 	data := dataOf(t, getConfig(t, handler))
-	data["metadata_language"] = "de-DE"
+	data["default_language"] = "de-DE"
 
 	rec, _ := do(t, handler, http.MethodPut, "/api/config", data)
 	if rec.Code != http.StatusOK {
@@ -213,8 +213,26 @@ func TestPutConfigRoundTripsMetadataLanguage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reload config: %v", err)
 	}
-	if loaded.MetadataLanguage != "de-DE" {
-		t.Errorf("metadata_language = %q, want de-DE", loaded.MetadataLanguage)
+	if loaded.DefaultLanguage != "de-DE" {
+		t.Errorf("default_language = %q, want de-DE", loaded.DefaultLanguage)
+	}
+}
+
+func TestGetLanguageAnswersTheDefaultLanguage(t *testing.T) {
+	cfg := runningConfig(t)
+	cfg.DefaultLanguage = "de-DE"
+	path := filepath.Join(t.TempDir(), "hanstheripper.toml")
+	if err := config.WriteFile(path, cfg); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	handler := newHandler(t, cfg, path)
+
+	rec, body := do(t, handler, http.MethodGet, "/api/language", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/language = %d, body %s", rec.Code, rec.Body.String())
+	}
+	if got := body["default_language"]; got != "de-DE" {
+		t.Errorf("default_language = %v, want de-DE", got)
 	}
 }
 

@@ -86,7 +86,7 @@ its validation, and the configuration editor work. The database schema is applie
 A disc can be scanned and mapped. A scan mounts the disc read-only with udisks, computes the
 identity hash from the navigation files, runs `makemkvcon -r --minlength=0 info`, and records
 the disc and its titles. A new disc is then looked up on TMDB with the Blu-ray disc name, the
-name MakeMKV reports, and the mount label, in the language `metadata_language` names. A movie
+name MakeMKV reports, and the mount label, in the language `default_language` names. A movie
 is searched with the year from the disc
 name, then the year before it, then without a year, and is mapped automatically when exactly
 one hit confirms it: the longest title dominates the second longest and its duration matches

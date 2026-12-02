@@ -726,6 +726,7 @@ GET    /api/system
 GET    /api/config
 PUT    /api/config
 GET    /api/config/check-video-format
+GET    /api/language
 POST   /api/hook/disc-inserted
 POST   /api/discs/scan
 GET    /api/discs?state=

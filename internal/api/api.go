@@ -65,6 +65,7 @@ func New(opts Options) http.Handler {
 	mux.HandleFunc("GET /api/config", s.getConfig)
 	mux.HandleFunc("PUT /api/config", s.putConfig)
 	mux.HandleFunc("GET /api/config/check-video-format", s.checkVideoFormat)
+	mux.HandleFunc("GET /api/language", s.getLanguage)
 
 	mux.HandleFunc("GET /api/discs", s.listDiscs)
 	mux.HandleFunc("GET /api/discs/{id}", s.getDisc)

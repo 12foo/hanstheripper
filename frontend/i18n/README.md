@@ -1,7 +1,7 @@
 # Interface translations
 
 One file per language, named after its language tag: `en-US.json`, `de-DE.json`, and so on.
-The tag is the same value the `metadata_language` setting holds and the same one TMDB
+The tag is the same value the `default_language` setting holds and the same one TMDB
 expects. Each file is a flat JSON object mapping a key to a string. The keys are namespaced
 with dots and follow the place where the text appears: `nav.config`,
 `section.storage.title`, `field.dbPath.hint`.
@@ -38,4 +38,5 @@ directive in `frontend/embed.go` without further changes.
 
 A browser preference that names the same base language is folded onto the new entry, so a
 reader whose browser asks for `xx-ZZ` still gets `xx-YY`. A language with no catalogue at all
-is not approximated: such a browser gets English.
+is not approximated: such a browser gets the `default_language` from the configuration, and
+English when that setting names a language this build has no catalogue for.

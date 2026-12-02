@@ -35,10 +35,11 @@ func Load(path string) (Config, error) {
 		for i, key := range undecoded {
 			keys[i] = key.String()
 		}
-		// The two argument lists and the removed encode keys are named here
-		// instead of only being called unknown, because the file needs a
-		// decision, not a spelling fix.
+		// The two argument lists, the removed encode keys, and the renamed
+		// default language are named here instead of only being called unknown,
+		// because the file needs a decision, not a spelling fix.
 		replaced := map[string]string{
+			"metadata_language":       "default_language",
 			"ffmpeg_video_args":       "[encode.video] format",
 			"ffmpeg_subtitle_args":    "the subtitle rule (subtitles are copied for the audio languages)",
 			"encode.video.codec":      "[encode.video] format",

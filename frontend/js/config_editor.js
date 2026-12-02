@@ -254,11 +254,11 @@ export function ConfigEditor() {
     );
   }
 
-  // The metadata language is offered from the interface languages, because
+  // The default language is offered from the interface languages, because
   // those are the tags this build has a label for. A value from the file that
   // is not among them keeps its place in the list and is shown as itself, so
   // a hand-edited tag is visible instead of being silently replaced.
-  function metadataLanguageOptions(current) {
+  function defaultLanguageOptions(current) {
     const options = languages.map((item) => ({ value: item.code, label: `${item.label} (${item.code})` }));
     if (current && !options.some((option) => option.value === current)) {
       options.push({ value: current, label: current });
@@ -321,15 +321,15 @@ export function ConfigEditor() {
         m(
           Field,
           {
-            id: 'metadata_language',
-            label: t('field.metadataLanguage.label'),
-            hint: t('field.metadataLanguage.hint'),
+            id: 'default_language',
+            label: t('field.defaultLanguage.label'),
+            hint: t('field.defaultLanguage.hint'),
           },
           m(Select, {
-            id: 'metadata_language',
-            value: config.metadata_language,
-            options: metadataLanguageOptions(config.metadata_language),
-            onchange: (value) => update({ metadata_language: value }),
+            id: 'default_language',
+            value: config.default_language,
+            options: defaultLanguageOptions(config.default_language),
+            onchange: (value) => update({ default_language: value }),
           }),
         ),
       ]),

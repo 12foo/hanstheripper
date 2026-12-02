@@ -82,7 +82,7 @@ func TestLoadRoundTrip(t *testing.T) {
 	want.MinTitleSeconds = 900
 	want.AudioLangs = []string{"eng", "ger", "fre"}
 	want.SubtitleLangs = []string{"eng"}
-	want.MetadataLanguage = "de-DE"
+	want.DefaultLanguage = "de-DE"
 	want.RipTimeout = 90 * time.Minute
 	want.Encode.Video = Video{Format: "avc-quality-1080p"}
 	want.Encode.CustomArgs = []string{"-c:v", "libx265", "-tune", "film"}
@@ -126,16 +126,16 @@ subtitle_langs = ["DEU", "eng", "eng"]
 	}
 }
 
-func TestLoadNormalizesMetadataLanguage(t *testing.T) {
+func TestLoadNormalizesDefaultLanguage(t *testing.T) {
 	path := writeFile(t, `
-metadata_language = " DE-de "
+default_language = " DE-de "
 `)
 	cfg, err := Load(path)
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if got := cfg.MetadataLanguage; got != "de-DE" {
-		t.Errorf("metadata_language = %q, want de-DE", got)
+	if got := cfg.DefaultLanguage; got != "de-DE" {
+		t.Errorf("default_language = %q, want de-DE", got)
 	}
 }
 
@@ -157,7 +157,7 @@ func TestLoadReportsEveryProblem(t *testing.T) {
 	path := writeFile(t, `
 db_path      = ""
 tmdb_api_key = ""
-metadata_language = "german"
+default_language = "german"
 makemkv_key = "key\nother"
 encode_workers = 0
 min_title_seconds = 0
@@ -191,7 +191,7 @@ default  = true
 	for _, want := range []string{
 		"db_path must not be empty",
 		"makemkv_key must not contain a line break",
-		"metadata_language: \"german\" is not a language tag",
+		"default_language: \"german\" is not a language tag",
 		"encode_workers must be at least 1",
 		"min_title_seconds",
 		"probe_timeout",
@@ -212,6 +212,11 @@ func TestLoadExplainsReplacedKeys(t *testing.T) {
 		body string
 		want []string
 	}{
+		{
+			"renamed default language",
+			`metadata_language = "de-DE"`,
+			[]string{"metadata_language", "replaced by", "default_language"},
+		},
 		{
 			"old argument list",
 			`ffmpeg_video_args = ["-c:v", "libx265"]`,
@@ -321,22 +326,22 @@ func TestValidateRejectsEmptyAudioTargets(t *testing.T) {
 	}
 }
 
-func TestValidateRejectsMetadataLanguageThatIsNotATag(t *testing.T) {
+func TestValidateRejectsDefaultLanguageThatIsNotATag(t *testing.T) {
 	cfg := Default()
 	cfg.TMDBAPIKey = "key"
-	cfg.MetadataLanguage = "german"
+	cfg.DefaultLanguage = "german"
 	err := cfg.Validate()
 	if err == nil {
-		t.Fatal("Validate accepted a metadata language that is not a tag")
+		t.Fatal("Validate accepted a default language that is not a tag")
 	}
 	if !strings.Contains(err.Error(), "is not a language tag") {
 		t.Fatalf("unexpected error: %v", err)
 	}
 }
 
-func TestDefaultMetadataLanguage(t *testing.T) {
-	if got := Default().MetadataLanguage; got != "en-US" {
-		t.Fatalf("default metadata_language = %q, want en-US", got)
+func TestDefaultDefaultLanguage(t *testing.T) {
+	if got := Default().DefaultLanguage; got != "en-US" {
+		t.Fatalf("default default_language = %q, want en-US", got)
 	}
 }
 

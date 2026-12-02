@@ -362,7 +362,7 @@ func (s *server) seasonForLookup(ctx context.Context, db *store.DB, client tmdb.
 // requestLanguage is the language one request asks TMDB for. The interface
 // names its own language, because the names it stores are the names the
 // operator saw. A request that names none, which is what a script and the
-// automatic lookup do, gets the configured metadata language.
+// automatic lookup do, gets the configured default language.
 //
 // A value that is not a language tag is a client error rather than a silent
 // fallback: a wrong language is stored in the library paths and stays there.
@@ -371,7 +371,7 @@ func (s *server) seasonForLookup(ctx context.Context, db *store.DB, client tmdb.
 func (s *server) requestLanguage(tag string) (string, error) {
 	tag = strings.TrimSpace(tag)
 	if tag == "" {
-		tag = strings.TrimSpace(s.currentConfig().MetadataLanguage)
+		tag = strings.TrimSpace(s.currentConfig().DefaultLanguage)
 	}
 	if tag == "" {
 		return tmdb.DefaultLanguage, nil

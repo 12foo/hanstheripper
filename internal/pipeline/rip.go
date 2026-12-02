@@ -23,9 +23,14 @@ import (
 //
 // The loop claims the oldest pending title of the disc that is currently in
 // the drive, checks that the staging filesystem has room for it, resolves the
-// MakeMKV title index from a fresh info run (the index is not stable across
-// runs, so it is looked up by source file name), runs the rip into a
-// per-title directory, verifies the result with ffprobe, and records it.
+// MakeMKV title index by source file name, runs the rip into a per-title
+// directory, verifies the result with ffprobe, and records it.
+//
+// The source-name to index map comes from the analysis run, which read the
+// same disc minutes earlier. An info run of its own is made only when no map
+// is known: after a restart, or when a disc that was recorded earlier is
+// inserted again and the analysis run recognises it by its hash without
+// reading the title list.
 //
 // Ripping is serial because the drive is one resource. Once no title of the
 // disc is pending or ripping, the disc is ejected so the operator can insert
@@ -33,12 +38,8 @@ import (
 type ripper struct {
 	app *App
 
-	// indexes caches the source-name to title-index map from the most recent
-	// info run for each disc. It is only an optimisation for the titles of one
-	// insertion; it is never written to the database, because the index is not
-	// stable.
-	mu      sync.Mutex
-	indexes map[string]map[string]int
+	// mu guards spaceWaitDisc.
+	mu sync.Mutex
 
 	// spaceWaitDisc is the disc whose wait for staging space has already been
 	// reported. The worker asks again every poll interval, so only the
@@ -47,7 +48,7 @@ type ripper struct {
 }
 
 func newRipper(app *App) *ripper {
-	return &ripper{app: app, indexes: map[string]map[string]int{}}
+	return &ripper{app: app}
 }
 
 func (w *ripper) Name() string { return "rip" }
@@ -144,7 +145,6 @@ func (w *ripper) runOnce(ctx context.Context) (bool, error) {
 	if !present {
 		// The disc left the drive, by the operator or by the eject below. The
 		// rows stay as they are; the next scan makes the disc current again.
-		w.forgetIndexes(discID)
 		w.app.clearCurrentDisc()
 		return true, nil
 	}
@@ -431,9 +431,9 @@ func clearRipFiles(dir string) {
 	}
 }
 
-// titleIndex resolves the MakeMKV title index for one title from the info
-// run of the disc that is actually in the drive. The index from the analysis
-// run is not used, because it shifts between runs and versions.
+// titleIndex resolves the MakeMKV title index for one title. The map from the
+// analysis run is used when there is one, so a disc that has been read is not
+// read again. An info run is made only when no map is known.
 func (w *ripper) titleIndex(
 	ctx context.Context,
 	cfg config.Config,
@@ -441,9 +441,7 @@ func (w *ripper) titleIndex(
 	title domain.Title,
 	logFile *os.File,
 ) (int, error) {
-	w.mu.Lock()
-	indexes := w.indexes[discID]
-	w.mu.Unlock()
+	indexes := w.app.titleIndexMap(discID)
 
 	if indexes == nil {
 		info, err := infoWithKeyRefresh(ctx, w.app, cfg, dev, logFile, cfg.InfoTimeout)
@@ -455,9 +453,7 @@ func (w *ripper) titleIndex(
 		if err != nil {
 			return 0, err
 		}
-		w.mu.Lock()
-		w.indexes[discID] = indexes
-		w.mu.Unlock()
+		w.app.rememberTitleIndexMap(discID, indexes)
 	}
 
 	index, ok := indexes[title.SourceFileName]
@@ -465,9 +461,7 @@ func (w *ripper) titleIndex(
 		// The disc in the drive does not carry the title the mapping names.
 		// Throw the map away so the next attempt reads the disc again instead
 		// of repeating this answer.
-		w.mu.Lock()
-		delete(w.indexes, discID)
-		w.mu.Unlock()
+		w.app.forgetTitleIndexMap(discID)
 		return 0, fmt.Errorf("the disc reports no title named %q", title.SourceFileName)
 	}
 	return index, nil
@@ -542,19 +536,12 @@ func (w *ripper) eject(ctx context.Context, discID string) error {
 	if err := drv.Eject(ctx); err != nil {
 		return fmt.Errorf("eject %s: %w", drv.Device(), err)
 	}
-	// The title index is only valid for the disc that was just in the drive.
-	// A later insertion of the same disc may report different indices.
-	w.forgetIndexes(discID)
 	w.app.log.Info("disc ejected", "disc", discID)
+	// This drops the title index map as well: it belongs to the disc that was
+	// just in the drive, and a later insertion may enumerate it differently.
 	w.app.clearCurrentDisc()
 	w.app.deps.Bus.Publish(event.Event{Type: event.ScanChanged, At: time.Now()})
 	return nil
-}
-
-func (w *ripper) forgetIndexes(discID string) {
-	w.mu.Lock()
-	delete(w.indexes, discID)
-	w.mu.Unlock()
 }
 
 // verifyRip compares the duration ffprobe reports with the duration MakeMKV

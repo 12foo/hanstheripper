@@ -166,7 +166,9 @@ during identification. The interface shows the scan error and no record is writt
 The disc currently in the drive is tracked in memory. A scan that arrives while a rip holds
 the drive is dropped rather than queued, because the disc being ripped has already been
 scanned and cannot change while it stays in the drive. A scan that is already running when a
-rip starts holds the drive, and the rip waits.
+rip starts holds the drive, and the rip waits. A scan request that arrives while a scan is
+queued or running is dropped for the same reason: the running scan reads the disc that is in
+the drive, and a disc cannot change while it is being read.
 
 ## Metadata lookup
 
@@ -385,8 +387,9 @@ Important invariants:
   to choose audio tracks.
 - `info_json` is kept so the interface can show chapters, segment maps, and streams without
   reading a log.
-- The MakeMKV title index inside `info_json` is valid only for the run that produced it. It is
-  never used as an identifier.
+- The MakeMKV title index inside `info_json` is not an identifier: the source file name is.
+  The index is used only for the disc that is in the drive. The analysis run's map is reused
+  by the rip of the same insertion and is dropped when the disc leaves the drive.
 
 ## State machines
 
@@ -474,8 +477,12 @@ Encoding and publishing continue in the background, so the operator can insert t
 
 ## Rip stage
 
-Before the first rip of a disc, the server writes the MakeMKV settings and runs a fresh info
-pass. It builds a map from source file name to title index. A duplicate source file name fails
+Before the first rip of a disc, the server writes the MakeMKV settings and resolves the map
+from source file name to title index. The map is the one the analysis run recorded, so a disc
+that has just been scanned is not read again. An info pass is run only when no map is known:
+after a restart, or when the analysis run recognised a disc by its hash without reading its
+titles. The map lives in memory and is dropped when the disc leaves the drive, because
+MakeMKV's title index belongs to the run that produced it. A duplicate source file name fails
 the rip with an error that names it; the system does not pick one arbitrarily.
 
 Each title rips into its own directory below
@@ -833,7 +840,9 @@ pipeline is exercised:
   time cost. Codec and channel pruning are not done because the audio targets need choices.
 - **The kept stream set is derived, never stored.** The rule is a function of `info_json` and
   the current configuration.
-- **The MakeMKV title index is resolved at rip time.** Indices shift; source file names do not.
+- **The MakeMKV title index is never an identifier.** Indices shift between runs and versions;
+  the source file name is the stable key. The analysis run's map is reused for the rip of the
+  same insertion, and it is never stored or carried across insertions.
 - **Each rip gets its own directory.** MakeMKV chooses its own file names, so a shared
   directory would make the result ambiguous.
 - **The year is required in library paths.** Jellyfin uses it to distinguish remakes from

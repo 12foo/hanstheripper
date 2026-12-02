@@ -10,6 +10,7 @@ import (
 	"hanstheripper/internal/discid"
 	"hanstheripper/internal/domain"
 	"hanstheripper/internal/event"
+	"hanstheripper/internal/makemkv"
 	"hanstheripper/internal/store"
 )
 
@@ -22,8 +23,10 @@ import (
 // information, with the reason "mapping", and every title keeps the role
 // "unknown" so the operator decides.
 //
-// Triggers are the startup scan and the manual scan endpoint. They are
-// coalesced: a disc that is already being analyzed is not analyzed twice.
+// Triggers are the startup scan and the manual scan endpoint. A request that
+// arrives while a scan is queued or running is dropped, because the running
+// scan reads the disc that is in the drive and a disc cannot change while it
+// is being read.
 type analyzer struct {
 	app *App
 }
@@ -55,6 +58,7 @@ func (w *analyzer) Run(ctx context.Context) error {
 		}
 
 		err := w.scan(ctx)
+		w.app.endScan()
 		w.app.endWork()
 		if err != nil {
 			// A failed scan must not stop the server: the operator can fix the
@@ -231,6 +235,18 @@ func (w *analyzer) scan(ctx context.Context) error {
 	created, err := w.app.deps.Store.SaveScan(ctx, disc, titles)
 	if err != nil {
 		return w.app.scanFailed(err)
+	}
+
+	// MakeMKV's numeric title index is the only handle its rip command takes,
+	// and it belongs to the run that produced it, so it stays in memory and is
+	// never stored. Remembering this run's map lets the rip stage use it
+	// instead of reading the same unchanged disc again. The entry is dropped
+	// when the disc leaves the drive.
+	if indexes, err := makemkv.IndexMap(info); err != nil {
+		w.app.log.Warn("the title list cannot resolve rip indices",
+			"disc", disc.ID, "error", err)
+	} else {
+		w.app.rememberTitleIndexMap(disc.ID, indexes)
 	}
 	// The rip worker works only on the disc that is actually in the drive.
 	// A known disc inserted again is current too: its earlier rips may still

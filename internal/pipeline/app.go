@@ -113,18 +113,31 @@ type App struct {
 	cancel   context.CancelFunc
 	done     chan struct{}
 
+	// scanMu guards the scan state. scanRequested is a request the analyzer has
+	// not taken yet; scanRunning covers the time from taking the request until
+	// the scan has returned, including a scan that is dropped because a rip
+	// holds the drive.
 	scanMu        sync.Mutex
 	scanRequested bool
+	scanRunning   bool
 	scanStatus    ScanStatus
 
 	currentMu     sync.Mutex
 	currentDiscID string
+
+	// titleIndexes holds the MakeMKV title index of each source file name for a
+	// disc that was read in this process. The analysis run records its map so
+	// that the rip stage does not read the same unchanged disc again. It is
+	// never persisted, and the entry is dropped when the disc leaves the drive,
+	// because MakeMKV's index belongs to the run that produced it.
+	indexMu      sync.Mutex
+	titleIndexes map[string]map[string]int
 }
 
 // ScanStatus is the state of the drive scan, as the interface shows it. Only
-// one scan runs at a time; a request that arrives while one is running is
-// remembered and runs afterwards, which is what a hook that fires twice for
-// one insertion needs.
+// one scan runs at a time, and a request that arrives while one is queued or
+// running is dropped rather than remembered: the running scan reads the disc
+// that is in the drive, and a disc cannot change while it is being read.
 type ScanStatus struct {
 	Running    bool      `json:"running"`
 	Pending    bool      `json:"pending"`
@@ -291,12 +304,34 @@ func (a *App) endWork() {
 }
 
 // RequestScan asks the analyzer to look at the disc in the drive. It does not
-// block: the analyzer runs the scan when it is not busy with another one.
+// block.
+//
+// A request that arrives while the drive is busy is dropped. A scan reads the
+// disc that is in the drive, and a disc cannot change while it is being read,
+// so a scan request that is covered by a running scan or by a rip could only
+// repeat what is already happening. Reading a disc takes minutes, which is why
+// a request that is already covered must not turn into another pass.
 func (a *App) RequestScan() {
+	if a.driveBusy() {
+		a.log.Info("scan skipped", "reason", "the drive is busy")
+		return
+	}
+
 	a.scanMu.Lock()
+	if a.scanRequested || a.scanRunning {
+		a.scanMu.Unlock()
+		return
+	}
 	a.scanRequested = true
 	a.scanMu.Unlock()
 	a.Wake()
+}
+
+// driveBusy reports whether a worker holds the drive. The answer is a
+// snapshot: a rip may start right after it, in which case the analyzer drops
+// the request when it cannot take the drive.
+func (a *App) driveBusy() bool {
+	return len(a.driveToken) == 0
 }
 
 // ScanStatus returns the state of the drive scan.
@@ -309,8 +344,9 @@ func (a *App) ScanStatus() ScanStatus {
 	return status
 }
 
-// takeScanRequest consumes one scan request. It reports whether there was
-// one.
+// takeScanRequest consumes the pending scan request. It reports whether there
+// was one, and marks the scan as running so that requests arriving from now on
+// are dropped.
 func (a *App) takeScanRequest() bool {
 	a.scanMu.Lock()
 	defer a.scanMu.Unlock()
@@ -319,6 +355,7 @@ func (a *App) takeScanRequest() bool {
 		return false
 	}
 	a.scanRequested = false
+	a.scanRunning = true
 	return true
 }
 
@@ -339,8 +376,19 @@ func (a *App) setScanFinished() {
 	a.scanMu.Lock()
 	a.scanStatus.Running = false
 	a.scanStatus.FinishedAt = time.Now().UTC()
+	a.scanRunning = false
 	a.scanMu.Unlock()
 	a.publishScanState()
+}
+
+// endScan clears the mark that takeScanRequest set. It covers the scan that
+// returned before it touched the status, which is the scan that is dropped
+// because a rip holds the drive. Without it, that path would leave every later
+// request dropped.
+func (a *App) endScan() {
+	a.scanMu.Lock()
+	a.scanRunning = false
+	a.scanMu.Unlock()
 }
 
 // scanFailed records why the scan failed and returns the error unchanged, so
@@ -457,8 +505,39 @@ func (a *App) clearCurrentDisc() {
 	a.currentDiscID = ""
 	a.currentMu.Unlock()
 	if discID != "" {
+		// The title index belongs to the disc that was in the drive. A later
+		// insertion may enumerate the same disc differently.
+		a.forgetTitleIndexMap(discID)
 		a.deps.Bus.Publish(event.Event{Type: event.DiscChanged, DiscID: discID, At: time.Now()})
 	}
+}
+
+// rememberTitleIndexMap records the map from source file name to MakeMKV title
+// index that a run produced for a disc.
+func (a *App) rememberTitleIndexMap(discID string, indexes map[string]int) {
+	if discID == "" || len(indexes) == 0 {
+		return
+	}
+	a.indexMu.Lock()
+	defer a.indexMu.Unlock()
+	if a.titleIndexes == nil {
+		a.titleIndexes = map[string]map[string]int{}
+	}
+	a.titleIndexes[discID] = indexes
+}
+
+// titleIndexMap returns the map a previous run produced for a disc, or nil.
+func (a *App) titleIndexMap(discID string) map[string]int {
+	a.indexMu.Lock()
+	defer a.indexMu.Unlock()
+	return a.titleIndexes[discID]
+}
+
+// forgetTitleIndexMap drops the map of a disc that is no longer in the drive.
+func (a *App) forgetTitleIndexMap(discID string) {
+	a.indexMu.Lock()
+	delete(a.titleIndexes, discID)
+	a.indexMu.Unlock()
 }
 
 // Wake releases every worker that is waiting for a state change. It is called

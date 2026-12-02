@@ -196,6 +196,13 @@ func TestAnalyzerRecordsScannedDisc(t *testing.T) {
 	if disc.AnalyzeLogPath != logPath {
 		t.Errorf("analyze log path = %q, want %q", disc.AnalyzeLogPath, logPath)
 	}
+
+	// The analysis run's title indices are kept for the rip, so that the rip
+	// does not have to read the same unchanged disc again.
+	indexes := app.titleIndexMap(disc.ID)
+	if indexes == nil || indexes["C1"] != 0 || indexes["A1"] != 1 {
+		t.Errorf("the analysis run did not record the title indices: %v", indexes)
+	}
 }
 
 func TestAnalyzerScansAgainWithoutDuplicating(t *testing.T) {
@@ -427,6 +434,90 @@ func TestAnalyzerSkipsAScanWhileTheDriveIsBusy(t *testing.T) {
 	}
 	if len(discs) != 0 {
 		t.Fatalf("the skipped scan recorded %d discs", len(discs))
+	}
+}
+
+// A request that arrives while a scan is queued or running is dropped: the
+// scan reads the disc that is in the drive, and a disc cannot change while it
+// is being read. Reading one disc takes minutes, so a request that is already
+// covered must not turn into another pass.
+func TestScanRequestsDuringAScanAreDropped(t *testing.T) {
+	app, _, _ := testScanApp(t, Drivers{}, &fakeDrive{root: t.TempDir()})
+
+	// Two requests before the analyzer takes one are one scan.
+	app.RequestScan()
+	app.RequestScan()
+	if !app.takeScanRequest() {
+		t.Fatal("the queued request was not taken")
+	}
+	if app.takeScanRequest() {
+		t.Error("a second request was taken for one scan")
+	}
+
+	// The scan is running now. A request that arrives has nothing to add.
+	app.RequestScan()
+	if app.ScanStatus().Pending {
+		t.Error("a request that arrived during the scan was queued")
+	}
+
+	// Once the scan has returned, a request starts the next one.
+	app.endScan()
+	app.RequestScan()
+	if !app.takeScanRequest() {
+		t.Error("a request after the scan was dropped as well")
+	}
+}
+
+// A request that arrives while the drive is busy with a rip is rejected at
+// once: the disc being ripped has been scanned already and cannot change while
+// it stays in the drive.
+func TestScanRequestWhileTheDriveIsBusyIsRejected(t *testing.T) {
+	app, _, _ := testScanApp(t, Drivers{}, &fakeDrive{root: t.TempDir()})
+
+	if !app.acquireDrive(context.Background()) {
+		t.Fatal("the test could not take the drive")
+	}
+
+	app.RequestScan()
+	if app.ScanStatus().Pending {
+		t.Error("a request while the drive is busy with a rip was queued")
+	}
+
+	app.releaseDrive()
+	app.RequestScan()
+	if !app.takeScanRequest() {
+		t.Error("a request after the rip was dropped as well")
+	}
+}
+
+// A scan that returns before it touches the status, because a rip took the
+// drive after the request was accepted, must not leave the running mark set.
+// If it did, every later request would be dropped and the drive could never be
+// scanned again.
+func TestScanRequestAfterADroppedScanIsAccepted(t *testing.T) {
+	root := writeDiscTree(t)
+	app, _, _ := testScanApp(t, Drivers{MakeMKV: fakeMakeMKV{}}, &fakeDrive{root: root})
+
+	ctx := context.Background()
+
+	// The analyzer takes a request, and the rip takes the drive in the moment
+	// between the request and the scan.
+	app.RequestScan()
+	if !app.takeScanRequest() {
+		t.Fatal("the request was not taken")
+	}
+	if !app.acquireDrive(ctx) {
+		t.Fatal("the test could not take the drive")
+	}
+	if err := newAnalyzer(app).scan(ctx); err != nil {
+		t.Fatalf("scan: %v", err)
+	}
+	app.endScan()
+	app.releaseDrive()
+
+	app.RequestScan()
+	if !app.takeScanRequest() {
+		t.Error("the request after a dropped scan was dropped as well")
 	}
 }
 

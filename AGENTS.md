@@ -87,7 +87,10 @@ A disc can be scanned and mapped. A scan mounts the disc read-only with udisks, 
 identity hash from the navigation files, runs `makemkvcon -r --minlength=0 info`, and records
 the disc and its titles. A disc whose hash is already in the database is picked up from its
 stored titles: the scan refreshes its format and last-seen time and makes it current without
-running the MakeMKV info pass again. Only a new disc is read and recorded. A new movie disc
+running the MakeMKV info pass again. Only a new disc is read and recorded. A scan request
+that arrives while a scan is queued or running, or while a rip holds the drive, is dropped at
+once: the scan or the rip already reads the disc that is in the drive, and a disc cannot
+change while it is being read. A new movie disc
 is then looked up on TMDB with the Blu-ray disc
 name, the name MakeMKV reports, and the mount label, in the language `default_language`
 names. A movie is searched with the year from the disc name, then the year before it, then
@@ -134,8 +137,12 @@ stays in review with the reason `stream_selection` until the language list cover
 screen asks the operator to choose streams.
 
 A mapped disc is ripped. Before the first title of a disc, the rip worker writes the selection
-rule into the MakeMKV settings file under `makemkv_home`, runs the info pass again and resolves
-the title index by source file name, because the index from the scan is not stable. Each title
+rule into the MakeMKV settings file under `makemkv_home` and resolves the title index by source
+file name from the map the scan recorded, so the disc is not read a second time. An info pass
+of its own is run only when no map exists: after a restart, or for a disc that the scan
+recognised by its hash without reading the title list. The map is kept in memory and dropped
+when the disc leaves the drive, because MakeMKV's index belongs to the run that produced it
+and a later insertion may enumerate the same disc differently. Each title
 is ripped into its own directory, verified with ffprobe against the duration MakeMKV reported,
 and recorded. A failure is retried up to three times before the title becomes `failed`. The rip
 loop stops claiming when the staging filesystem has no room for the largest remaining title

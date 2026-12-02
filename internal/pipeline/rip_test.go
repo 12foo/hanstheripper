@@ -20,9 +20,10 @@ import (
 	"hanstheripper/internal/store"
 )
 
-// ripMakeMKV reports one title list for the scan and another for the info run
-// the rip stage makes. The second list uses a different title index on
-// purpose: the rip must resolve the index again and never use the stored one.
+// ripMakeMKV reports one title list for the scan and, when the rip stage asks
+// for one, another. The rip normally does not ask: it uses the map the analysis
+// run recorded. The second list uses a different title index so that a test can
+// tell which run supplied the index.
 type ripMakeMKV struct {
 	mu sync.Mutex
 
@@ -84,6 +85,9 @@ func (f *ripMakeMKV) Rip(ctx context.Context, req makemkv.RipRequest) (makemkv.R
 		return makemkv.RipResult{}, err
 	}
 
+	if req.Log != nil {
+		io.WriteString(req.Log, "MSG:5000,0,1,\"Saving to MKV file\"\n")
+	}
 	if err := os.MkdirAll(req.OutDir, 0o755); err != nil {
 		return makemkv.RipResult{}, err
 	}
@@ -286,7 +290,10 @@ func testRipInfo() (scan, rip domain.DiscInfo) {
 
 	scan = domain.DiscInfo{Name: "TESTDISC", Titles: []domain.TitleInfo{mainTrack, extraTrack}}
 	rip = scan
-	// The index shifted since the scan. The source file name did not.
+	// Titles is a slice, so the copy above still shares it with scan.
+	rip.Titles = append([]domain.TitleInfo(nil), scan.Titles...)
+	// A second info run would report a different index for the same source
+	// name. The rip must not need that run.
 	rip.Titles[0].Index = 7
 	return scan, rip
 }
@@ -332,9 +339,12 @@ func TestRipperRipsTheMappedTitleAndEjects(t *testing.T) {
 		t.Errorf("the rip log is missing or empty: %v", err)
 	}
 
-	_, _, index, name := mk.calls()
-	if index != 7 {
-		t.Errorf("the rip used title index %d, want the fresh index 7", index)
+	infoCalls, _, index, name := mk.calls()
+	if infoCalls != 1 {
+		t.Errorf("MakeMKV info ran %d times, want once: the analysis run already read the disc", infoCalls)
+	}
+	if index != 0 {
+		t.Errorf("the rip used title index %d, want the index from the analysis run", index)
 	}
 	if name != "C1" {
 		t.Errorf("the rip used source name %q, want C1", name)
@@ -359,6 +369,36 @@ func TestRipperRipsTheMappedTitleAndEjects(t *testing.T) {
 	waitForEjections(t, drv, 1)
 	if got := app.currentDisc(); got != "" {
 		t.Errorf("the current disc is still %q after ejection", got)
+	}
+	if indexes := app.titleIndexMap(discID); indexes != nil {
+		t.Errorf("the title index map survived the ejection: %v", indexes)
+	}
+}
+
+// A disc that was recorded in an earlier process lifetime has no map, so the
+// rip stage reads the title list once and keeps the map for the remaining
+// titles.
+func TestRipperReadsTheTitleListWhenNoMapIsKnown(t *testing.T) {
+	root := writeDiscTree(t)
+	scanInfo, _ := testRipInfo()
+	mk := &ripMakeMKV{scanInfo: scanInfo}
+	drv := &ripDrive{root: root, present: true}
+	app, _, cfg := testRipApp(t, drv, mk, fakeProber{})
+
+	ripper := newRipper(app)
+	title := domain.Title{SourceFileName: "C1"}
+	for attempt := 0; attempt < 2; attempt++ {
+		index, err := ripper.titleIndex(context.Background(), cfg, "disc", "/dev/fake", title, nil)
+		if err != nil {
+			t.Fatalf("titleIndex: %v", err)
+		}
+		if index != 0 {
+			t.Errorf("attempt %d used index %d, want 0", attempt+1, index)
+		}
+	}
+
+	if info, _, _, _ := mk.calls(); info != 1 {
+		t.Errorf("MakeMKV info ran %d times, want once for two titles", info)
 	}
 }
 

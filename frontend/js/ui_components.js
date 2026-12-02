@@ -329,6 +329,30 @@ export const Select = {
   },
 };
 
+// Radio is one option of a single-choice group. The inputs of a group share
+// the name, which is what makes the browser enforce the choice, and the input
+// carries no visible label because the row it sits in names the choice. The
+// caller passes that name as the accessible label. The label element around
+// the input is what a click hits, so the caller sizes it to the tap target it
+// needs; the circle itself stays small.
+export const Radio = {
+  view: ({ attrs }) => {
+    const { name, value, checked, onchange, label, disabled } = attrs;
+
+    return m('label', { class: 'radio' }, [
+      m('input', {
+        type: 'radio',
+        name,
+        value,
+        checked,
+        disabled,
+        'aria-label': label,
+        onchange: (event) => onchange(event.target.checked),
+      }),
+    ]);
+  },
+};
+
 // TokenInput keeps the half-typed token locally so that typing and committing
 // tokens does not lose the rest of the draft.
 export function TokenInput() {

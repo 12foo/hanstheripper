@@ -27,6 +27,7 @@ import {
   MappingSummary,
   NumberInput,
   ProblemList,
+  Radio,
   Section,
   Select,
   Spinner,
@@ -317,7 +318,9 @@ function relookupSeason() {
 }
 
 // setMovieMain makes one title the main feature and everything else ignored,
-// because a movie disc has exactly one.
+// because a movie disc has exactly one. The form only offers a choice through
+// the radio group, so the loop keeps the stored decision consistent and no
+// click can leave the disc without a main feature.
 function setMovieMain(index) {
   state.editor.decision.titles.forEach((title, i) => {
     title.role = i === index ? 'main' : 'ignore';
@@ -490,21 +493,16 @@ function splitTitles(editor, decision) {
 
 // assignmentCell is the one control of a row: which episode the title is, or
 // which role it has. It is kept next to the facts rather than in a second
-// form, so a row reads as one decision.
+// form, so a row reads as one decision. A movie has one choice, not one role
+// per row, so its control is a radio group of which at most one row is on.
 function assignmentCell(title, index, isTV) {
   if (!isTV) {
-    return m(Select, {
-      id: `role-${index}`,
-      label: t('titles.role'),
-      value: title.role,
-      options: [
-        { value: 'main', label: t('role.main') },
-        { value: 'ignore', label: t('role.ignore') },
-      ],
-      onchange: (value) => {
-        if (value === 'main') setMovieMain(index);
-        else title.role = 'ignore';
-      },
+    return m(Radio, {
+      name: 'movie-main-feature',
+      value: title.source_file_name,
+      checked: title.role === 'main',
+      label: `${t('role.main')}: ${title.source_file_name}`,
+      onchange: () => setMovieMain(index),
     });
   }
 
@@ -545,7 +543,11 @@ function mappingRow(row, isTV) {
       { class: 'mapping__streams' },
       m(TrackChips, { kind: 'subtitle', tracks: titleTracks(name) }),
     ),
-    m('td', { class: 'mapping__assign' }, assignmentCell(title, row.index, isTV)),
+    m(
+      'td',
+      { class: isTV ? 'mapping__assign' : 'mapping__assign mapping__assign--main' },
+      assignmentCell(title, row.index, isTV),
+    ),
   ]);
 }
 
@@ -558,7 +560,7 @@ function mappingTable(rows, isTV) {
           m('th', { class: 'table__number' }, t('titles.duration')),
           m('th', {}, t('titles.audio')),
           m('th', {}, t('titles.subtitle')),
-          m('th', {}, isTV ? t('review.column.episode') : t('titles.role')),
+          m('th', {}, isTV ? t('review.column.episode') : t('role.main')),
         ]),
       ]),
       m(

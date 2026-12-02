@@ -1163,6 +1163,39 @@ p {
   min-width: 230px;
 }
 
+/* A movie row holds one radio and no text of its own. The whole cell is the
+ * tap target, so the row keeps the height of its text instead of growing to
+ * the height of the control. */
+.mapping__assign--main {
+  position: relative;
+  min-width: 0;
+  width: 1%;
+  white-space: nowrap;
+}
+
+/* The label fills the cell, padding included, so that a touch anywhere in the
+ * column selects that row. The padding repeats the cell's own, because an
+ * absolutely positioned child is placed against the cell's padding box. */
+.mapping__assign--main .radio {
+  position: absolute;
+  inset: 0;
+  padding: 9px 10px;
+}
+
+.radio {
+  display: flex;
+  align-items: flex-start;
+  cursor: pointer;
+}
+
+.radio input {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
 .disclosure__body .table-wrap {
   margin-top: 0;
 }

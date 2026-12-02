@@ -252,7 +252,10 @@ with no mapping and continues after the episodes another disc assigned otherwise
 
 The form shows the titles that can become library files, one row per title, with only what
 the decision needs: the source name, the duration, the streams the selection rule keeps, and
-the episode number or the role. The size is not shown, because it says nothing about which
+the episode number for a television disc or the main-feature choice for a movie. A movie has
+exactly one main feature, so its column is a single-choice radio group rather than a role per
+row: a title that is not chosen is ignored, and no click can leave the disc with two main
+features or with none. The size is not shown, because it says nothing about which
 title is which and only widens the table. Titles shorter than `min_title_seconds` are folded
 away beneath the table, because the disc never rips them and they would otherwise outnumber
 the rows that matter; the threshold travels with the suggestion so that the client does not

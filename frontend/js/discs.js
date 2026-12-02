@@ -1,8 +1,10 @@
 // The dashboard.
 //
 // It shows the drive, the last scan, and every disc that is still in progress
-// with its titles. Completed discs move to the history view. The review list
-// is a separate view with its own state, because it is an editor rather than a
+// with its titles. Completed discs move to the history view. A disc that waits
+// for the operator is a compact card that links into the review view: its
+// title table belongs where the operator can act on it. The review list is a
+// separate view with its own state, because it is an editor rather than a
 // report; all views follow the event stream, so a scan or a mapping shows up
 // in the others without a reload.
 //
@@ -21,6 +23,7 @@ import {
   DiscCard,
   EmptyState,
   Layout,
+  LinkButton,
   Section,
   Spinner,
   formatSize,
@@ -157,6 +160,15 @@ function deleteDisc(disc) {
   runDiscAction(disc, () => api.deleteDisc(disc.id));
 }
 
+function deleteButton(disc) {
+  return m(ConfirmButton, {
+    disabled: state.busy[disc.id] === true,
+    label: t('discs.delete'),
+    confirmLabel: t('common.confirmDelete'),
+    onconfirm: () => deleteDisc(disc),
+  });
+}
+
 function discActions(disc) {
   const busy = state.busy[disc.id] === true;
 
@@ -172,13 +184,39 @@ function discActions(disc) {
           onconfirm: () => resetDisc(disc),
         })
       : null,
-    m(ConfirmButton, {
-      disabled: busy,
-      label: t('discs.delete'),
-      confirmLabel: t('common.confirmDelete'),
-      onconfirm: () => deleteDisc(disc),
-    }),
+    deleteButton(disc),
   ]);
+}
+
+// needsDecision says whether a disc waits for the operator rather than for the
+// pipeline: it has no usable mapping yet, or its titles would be ripped
+// without audio. Such a disc is worked on in the review view, so the dashboard
+// says why it is waiting and links there instead of showing a title table the
+// operator cannot act on. A disc that also has a failed title keeps the table,
+// because the retry acts on that title.
+function needsDecision(disc) {
+  return disc.state === 'needs_info' && !discHasFailure(disc);
+}
+
+// needsAttention is the group listed below the running discs: a disc that
+// still needs a decision, and a mapped disc with a title that failed.
+function needsAttention(disc) {
+  return needsDecision(disc) || disc.state === 'error' || discHasFailure(disc);
+}
+
+// reviewHref opens the review view on one disc. The view reads the query
+// parameter when it loads, so the operator lands on that disc instead of a
+// list they have to search.
+function reviewHref(disc) {
+  return `/review?disc=${encodeURIComponent(disc.id)}`;
+}
+
+// reviewLabel is what the link offers: a disc without a mapping is mapped,
+// and one that already has a mapping is edited. Those are the same two actions
+// the review view itself offers.
+function reviewLabel(disc) {
+  const mapped = (disc.titles || []).some((title) => title.role !== 'unknown');
+  return mapped ? t('review.edit') : t('review.open');
 }
 
 function scanLine(drive) {
@@ -270,7 +308,7 @@ function systemSection() {
       ? t('system.stagingValue', { free: formatSize(system.staging_free_bytes) })
       : '—';
 
-  return m(Section, { title: t('system.title'), description: t('system.description') }, [
+  return m(Section, { title: t('system.title') }, [
     m('div', { class: 'facts' }, [
       fact(t('system.cpu'), percent(system.cpu_percent)),
       fact(t('system.temperature'), celsius(system.cpu_temperature_c)),
@@ -291,7 +329,6 @@ function driveSection() {
     Section,
     {
       title: t('drive.title'),
-      description: t('drive.description'),
       actions: m(
         Button,
         { variant: 'primary', disabled: drive.scan && drive.scan.running, onclick: scan },
@@ -329,6 +366,28 @@ function driveSection() {
   );
 }
 
+// attentionCard is one disc that waits for the operator. A disc without a
+// mapping gets its heading, the reason, a link into the review view, and the
+// delete action; its title table stays in the review view, where the operator
+// can work on it. A mapped disc with a failed title keeps the table, because
+// the failed title is what the retry acts on.
+function attentionCard(disc) {
+  if (!needsDecision(disc)) {
+    return m(
+      DiscCard,
+      { key: disc.id, disc, progress: state.progress },
+      discActions(disc),
+    );
+  }
+
+  return m(DiscCard, { key: disc.id, disc, hideTitles: true }, [
+    m('div', { class: 'disc__actions' }, [
+      m(LinkButton, { href: reviewHref(disc), variant: 'primary' }, reviewLabel(disc)),
+      deleteButton(disc),
+    ]),
+  ]);
+}
+
 function discList(discs) {
   if (!state.loaded) {
     return m(Card, {}, m(Spinner, { label: t('discs.loading') }));
@@ -346,13 +405,17 @@ function discList(discs) {
     );
   }
 
-  return m(
-    'div',
-    { class: 'stack' },
-    discs.map((disc) =>
+  // The pipeline's work comes first, because that is what the dashboard is
+  // for. The discs that wait for the operator follow it.
+  const attention = discs.filter(needsAttention);
+  const running = discs.filter((disc) => !needsAttention(disc));
+
+  return m('div', { class: 'stack' }, [
+    ...running.map((disc) =>
       m(DiscCard, { key: disc.id, disc, progress: state.progress }, discActions(disc)),
     ),
-  );
+    ...attention.map(attentionCard),
+  ]);
 }
 
 export const Dashboard = {
@@ -368,8 +431,7 @@ export const Dashboard = {
     m(Layout, { title: t('nav.dashboard'), subtitle: t('page.dashboard.description') }, [
       m('div', { class: 'stack' }, [
         driveSection(),
-        systemSection(),
-        m(Section, { title: t('discs.title'), description: t('discs.description') }, [
+        m(Section, { title: t('discs.title') }, [
           state.actionError
             ? m(
                 Banner,
@@ -379,6 +441,7 @@ export const Dashboard = {
             : null,
           discList(state.discs),
         ]),
+        systemSection(),
       ]),
     ]),
 };

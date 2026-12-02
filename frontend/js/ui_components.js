@@ -46,6 +46,21 @@ export const Button = {
   },
 };
 
+// LinkButton is a route link that looks like a button, for an action that
+// leads to another view rather than sending a request. Mithril's route link
+// handles the click, so the interface never reloads.
+export const LinkButton = {
+  view: ({ attrs, children }) => {
+    const { href, params, variant = 'secondary', title } = attrs;
+
+    return m(
+      m.route.Link,
+      { href, params, title, class: c('btn', `btn--${variant}`) },
+      children,
+    );
+  },
+};
+
 // ConfirmButton runs an action only after a second click. The first click
 // arms it and changes the label, so the operator sees what the next click
 // will do; the arming ends after a few seconds on its own.
@@ -737,7 +752,9 @@ export const LanguageSwitch = {
 export const Layout = {
   view: ({ attrs, children }) => {
     const { title, subtitle, actions } = attrs;
-    const current = m.route.get();
+    // A route may carry a query string, such as the disc a review link names.
+    // The navigation highlights the path, which is the same either way.
+    const current = m.route.get().split('?')[0];
 
     return [
       m('header', { class: 'topbar' }, [

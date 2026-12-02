@@ -370,6 +370,21 @@ function searchTMDB() {
     });
 }
 
+// startEpisode is the episode number the lookup should start at. The server
+// otherwise continues after the episodes another disc assigned, which numbers
+// a disc from one while the discs before it are still unknown. Zero means the
+// form starts at the first episode, which is the prefill's default, so the
+// server keeps its own rule instead of treating it as a hint.
+function startEpisode(decision) {
+  if (!decision || decision.kind !== 'tv') return 0;
+  let start = 0;
+  for (const title of decision.titles) {
+    if (title.role !== 'episode' || !title.episode || title.episode < 1) continue;
+    if (start === 0 || title.episode < start) start = title.episode;
+  }
+  return start > 1 ? start : 0;
+}
+
 // pickTMDB asks the server what the selected result would map to. The server
 // returns a decision, not a saved mapping, so the operator still reviews and
 // saves the form. A result that does not confirm every title returns notes and
@@ -392,6 +407,7 @@ function pickTMDB(result) {
       kind: result.kind,
       tmdb_id: result.tmdb_id,
       season: editor.decision.season || 1,
+      start_episode: result.kind === 'tv' ? startEpisode(editor.decision) : 0,
       angle: editor.angle,
       language: language(),
     })
@@ -603,6 +619,9 @@ function lookupView(editor) {
       },
       [
         m('p', { class: 'mapping__lookup-description' }, t('review.lookup.description')),
+        editor.decision.kind === 'tv'
+          ? m('p', { class: 'mapping__lookup-note' }, t('review.lookup.startEpisodeNote'))
+          : null,
         m('div', { class: 'mapping__search' }, [
           m('div', { class: 'mapping__lookup-row' }, [
             m(Field, { id: 'tmdb-query', label: t('review.lookup.query') }, [

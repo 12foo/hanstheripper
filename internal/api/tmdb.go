@@ -32,6 +32,11 @@ type tmdbLookupRequest struct {
 	Kind   string `json:"kind"`
 	TMDBID int    `json:"tmdb_id"`
 	Season int    `json:"season"`
+	// StartEpisode is the episode number the operator says the disc starts at.
+	// Zero means no hint, and the lookup continues after the episodes other
+	// discs assigned. A disc that is not the first of its season needs the
+	// start, because nothing on the disc says which episodes it holds.
+	StartEpisode int `json:"start_episode"`
 	// Angle selects which angle of a multi-angle disc to map. Zero means the
 	// first one, which is the angle a player shows.
 	Angle int `json:"angle"`
@@ -211,6 +216,10 @@ func (s *server) lookupDiscTMDB(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "season must not be negative"})
 		return
 	}
+	if body.StartEpisode < 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "start_episode must not be negative"})
+		return
+	}
 
 	language, languageErr := s.requestLanguage(body.Language)
 	if languageErr != nil {
@@ -277,7 +286,7 @@ func (s *server) lookupDiscTMDB(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": assignedErr.Error()})
 			return
 		}
-		plan, err = mapping.TV(info, show, episodes, cfg, angle, assigned)
+		plan, err = mapping.TV(info, show, episodes, cfg, angle, assigned, body.StartEpisode)
 		if err == nil {
 			encoded, _ := json.Marshal(map[string]any{"show": show, "season": season})
 			match = tmdbLookupMatch{

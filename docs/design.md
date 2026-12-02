@@ -227,6 +227,19 @@ changed kind drops the remembered result, and a changed season re-runs the looku
 result: episode numbers and titles belong to the season, so storing the old decision under a
 new season would name one season with the episodes of another.
 
+For a television disc the lookup starts at the lowest episode number the form holds, meaning
+the lowest episode number among the titles that are marked as episodes, when that number is
+above one. This is what lets the operator map a disc that is not the first of a season before
+the earlier discs are known. The start bounds the free episode list: everything before it is
+out of reach, and the fallback numbering begins there when the runtimes do not confirm a
+window. A form that starts at one, has no episode numbers, or has no titles marked as
+episodes sends no start, and the lookup continues after the episodes other discs assigned;
+one is the prefill's default, so it is not a hint. When the start lands on episodes another
+disc already assigned, the lookup answers with a note that names the conflict and leaves the
+plan unresolved instead of shifting the window past it; a start past the end of the season is
+reported the same way. A disc that is not the first of its season therefore needs its starting
+episode set before the search.
+
 ## Manual mapping
 
 The review view handles the discs that the metadata lookup did not resolve. It asks whether
@@ -839,7 +852,9 @@ pipeline is exercised:
   disc whose titles are out of order, or that does not start where the season continues and
   fits several windows equally well, is left for manual mapping.
 - A disc inserted out of order can still get the wrong episode numbers when the runtimes do
-  not tell the windows apart. The operator corrects the form before applying it.
+  not tell the windows apart and the automatic lookup is the only source. The manual TMDB
+  search uses the lowest episode number in the form as its start, so the operator sets the
+  starting episode before the search.
 - The manual TMDB search matches a selected result by the same duration rules as the automatic
   lookup. A result that does not confirm the titles leaves the prefilled form for correction.
 - A disc with one long play-all title cannot be split. The split and remap actions are not

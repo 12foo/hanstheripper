@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -125,6 +126,14 @@ func Movie(disc domain.DiscInfo, movie domain.Movie, cfg config.Config, angle in
 // the same season continues with the episodes that are still free instead of
 // mapping onto episodes that are already published.
 //
+// start is the episode number the operator says this disc starts at, and zero
+// means no such hint. It is what makes a disc that is not the first of its
+// season map correctly: without it the plan numbers the disc from the lowest
+// free episode, which is wrong while the earlier discs are not known yet.
+// Everything before start is out of reach, and the fallback numbering begins
+// there. A start that lies on episodes another disc assigned is a conflict the
+// plan reports rather than a window to shift.
+//
 // The candidates are the titles that are long enough after the play-alls and
 // duplicates are removed, in the order the disc plays them: the play-all's
 // order when the disc has one, source file name order otherwise. When the
@@ -133,14 +142,17 @@ func Movie(disc domain.DiscInfo, movie domain.Movie, cfg config.Config, angle in
 // plays its episodes in order, so the titles are compared with the episodes in
 // order rather than each title with its closest episode. That is what lets a
 // disc of equally long episodes map without a human. Otherwise the plan
-// numbers the candidates in order after the highest assigned episode and waits
-// for the operator.
-func TV(disc domain.DiscInfo, show domain.Show, season domain.Season, cfg config.Config, angle int, taken []int) (Plan, error) {
+// numbers the candidates in order after the highest assigned episode, or from
+// start when the operator gave one, and waits for the operator.
+func TV(disc domain.DiscInfo, show domain.Show, season domain.Season, cfg config.Config, angle int, taken []int, start int) (Plan, error) {
 	if strings.TrimSpace(show.Name) == "" {
 		return Plan{}, fmt.Errorf("mapping: plan season %d: the metadata has no show name", season.Number)
 	}
 	if season.Number < 0 {
 		return Plan{}, fmt.Errorf("mapping: plan %q: season %d is not valid", show.Name, season.Number)
+	}
+	if start < 0 {
+		return Plan{}, fmt.Errorf("mapping: plan %q: the starting episode %d is not valid", show.Name, start)
 	}
 
 	takenSet := make(map[int]bool, len(taken))
@@ -154,23 +166,46 @@ func TV(disc domain.DiscInfo, show domain.Show, season domain.Season, cfg config
 			highest = number
 		}
 	}
+
+	candidates := episodeCandidates(disc.Titles, cfg.MinTitleSeconds, angle)
+
+	// A start says which episode the first candidate becomes, so everything
+	// before it is out of reach and the window is expected to begin there.
+	// When the start lies on episodes another disc assigned, the plan names
+	// the conflict instead of shifting the window over it, and the fallback
+	// numbers the window the operator named so the conflict is visible.
+	conflict := startConflict(season.Episodes, candidates, takenSet, start)
+	after, base := highest, highest
+	if start > 0 {
+		after, base = start-1, start-1
+		if len(conflict) == 0 && highest > base {
+			base = highest
+		}
+	}
+
 	available := make([]domain.Episode, 0, len(season.Episodes))
 	for _, episode := range season.Episodes {
-		if !takenSet[episode.Number] {
-			available = append(available, episode)
+		if takenSet[episode.Number] {
+			continue
 		}
+		if start > 0 && episode.Number < start {
+			continue
+		}
+		available = append(available, episode)
 	}
 	sort.SliceStable(available, func(i, j int) bool {
 		return available[i].Number < available[j].Number
 	})
 
-	candidates := episodeCandidates(disc.Titles, cfg.MinTitleSeconds, angle)
-	matched, complete := matchEpisodes(candidates, available, highest)
+	matched, complete := matchEpisodes(candidates, available, after)
+	if len(conflict) > 0 {
+		complete = false
+	}
 
 	plan := Plan{Assignments: make([]Assignment, 0, len(disc.Titles))}
 	byName := make(map[string]Assignment, len(candidates))
 
-	number := highest
+	number := base
 	for _, title := range candidates {
 		episode, ok := matched[title.SourceFileName]
 		if complete && ok {
@@ -212,6 +247,11 @@ func TV(disc domain.DiscInfo, show domain.Show, season domain.Season, cfg config
 		switch {
 		case len(season.Episodes) == 0:
 			plan.Notes = append(plan.Notes, "the metadata has no episode list for this season")
+		case start > 0 && !hasEpisodeFrom(season.Episodes, start):
+			plan.Notes = append(plan.Notes, fmt.Sprintf(
+				"season %d has no episode %d or later", season.Number, start))
+		case len(conflict) > 0:
+			plan.Notes = append(plan.Notes, takenNote(conflict, season.Number))
 		case len(available) == 0:
 			plan.Notes = append(plan.Notes, fmt.Sprintf(
 				"every episode of season %d is already assigned to another disc", season.Number))
@@ -229,6 +269,53 @@ func TV(disc domain.DiscInfo, show domain.Show, season domain.Season, cfg config
 
 	plan.Reason = domain.ReasonNone
 	return plan, nil
+}
+
+// startConflict lists the episodes another disc assigned inside the window the
+// operator says this disc starts at. The window is as long as the candidate
+// list, because that is what the disc would claim. A start of zero makes no
+// claim, and a disc with no candidates claims no episodes.
+func startConflict(episodes []domain.Episode, candidates []domain.TitleInfo, taken map[int]bool, start int) []int {
+	if start <= 0 || len(candidates) == 0 {
+		return nil
+	}
+	end := start + len(candidates)
+	var conflict []int
+	for _, episode := range episodes {
+		if episode.Number >= start && episode.Number < end && taken[episode.Number] {
+			conflict = append(conflict, episode.Number)
+		}
+	}
+	return conflict
+}
+
+// hasEpisodeFrom reports whether the season has an episode at or after start.
+func hasEpisodeFrom(episodes []domain.Episode, start int) bool {
+	for _, episode := range episodes {
+		if episode.Number >= start {
+			return true
+		}
+	}
+	return false
+}
+
+// takenNote names the episodes of the start window that another disc already
+// assigned.
+func takenNote(numbers []int, season int) string {
+	if len(numbers) == 1 {
+		return fmt.Sprintf("episode %d of season %d is already assigned to another disc", numbers[0], season)
+	}
+	return fmt.Sprintf("episodes %s of season %d are already assigned to another disc",
+		joinNumbers(numbers), season)
+}
+
+// joinNumbers formats episode numbers for a note.
+func joinNumbers(numbers []int) string {
+	parts := make([]string, len(numbers))
+	for i, number := range numbers {
+		parts[i] = strconv.Itoa(number)
+	}
+	return strings.Join(parts, ", ")
 }
 
 // episodeCandidates returns the titles that can be an episode: the titles that

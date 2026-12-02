@@ -361,7 +361,7 @@ func (w *analyzer) tryShow(ctx context.Context, disc domain.Disc, info domain.Di
 			w.app.log.Warn("could not read assigned episodes", "disc", disc.ID, "error", err)
 		}
 
-		plan, err := mapping.TV(info, show, season, cfg, 0, taken)
+		plan, err := mapping.TV(info, show, season, cfg, 0, taken, 0)
 		if err != nil {
 			w.app.log.Warn("television mapping failed", "disc", disc.ID, "tmdb_id", hit.TMDBID, "error", err)
 			logMetadata(logFile, "metadata: show %d does not fit: %v", hit.TMDBID, err)

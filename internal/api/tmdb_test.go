@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -341,5 +342,55 @@ func TestTMDBShowLookupSuggestsEpisodesWithoutStoringTheSeason(t *testing.T) {
 	}
 	if disc.ShowID != show.ID || disc.TMDBID != 100 {
 		t.Errorf("disc metadata = %+v, want show %d", disc, show.ID)
+	}
+}
+
+// TestTMDBShowLookupStartsAtTheEpisodeTheFormNames covers a disc that is not
+// the first of its season: the operator numbered the form 9 to 12, and the
+// lookup starts there instead of numbering the disc from one.
+func TestTMDBShowLookupStartsAtTheEpisodeTheFormNames(t *testing.T) {
+	episodes := make([]domain.Episode, 0, 12)
+	for number := 1; number <= 12; number++ {
+		episodes = append(episodes, domain.Episode{
+			Number: number, Title: fmt.Sprintf("Episode %d", number), Runtime: 45 * time.Minute,
+		})
+	}
+	client := fakeTMDBClient{
+		show:   domain.Show{TMDBID: 200, Name: "A Show", Year: 2011},
+		season: domain.Season{Number: 2, Episodes: episodes},
+	}
+	handler, db := tmdbTestServer(t, client)
+
+	discID := strings.Repeat("12", 32)
+	titles := make([]domain.Title, 0, 4)
+	for number := 1; number <= 4; number++ {
+		name := fmt.Sprintf("0000%d.mpls", number)
+		titles = append(titles, domain.Title{SourceFileName: name, Duration: 45 * time.Minute, Info: &domain.TitleInfo{
+			SourceFileName: name, Duration: 45 * time.Minute,
+			SegmentMap: []string{fmt.Sprintf("%d", number)},
+		}})
+	}
+	saveScanWithTitles(t, db, discID, titles)
+
+	rec, body := do(t, handler, http.MethodPost, "/api/discs/"+discID+"/mapping/lookup", map[string]any{
+		"kind": "tv", "tmdb_id": 200, "season": 2, "start_episode": 9,
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("lookup status = %d, body = %v", rec.Code, body)
+	}
+	decision, _ := body["decision"].(map[string]any)
+	decisionTitles, _ := decision["titles"].([]any)
+	if len(decisionTitles) != 4 {
+		t.Fatalf("decision titles = %v", decisionTitles)
+	}
+	for i, raw := range decisionTitles {
+		title := raw.(map[string]any)
+		want := 9 + i
+		if title["episode"] != float64(want) {
+			t.Errorf("title %d episode = %v, want %d", i, title["episode"], want)
+		}
+		if title["episode_title"] != fmt.Sprintf("Episode %d", want) {
+			t.Errorf("title %d episode title = %v, want Episode %d", i, title["episode_title"], want)
+		}
 	}
 }

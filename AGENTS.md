@@ -110,14 +110,16 @@ and its seasons are removed when the last disc that refers to them is deleted or
 of the history; a row that never got a disc reference is removed by the same sweep. A disc the
 lookup does not confirm stays in review, where the operator can search TMDB or say what it
 holds: a movie with one main feature, or a series with a season and one episode per title,
-prefilled from the title lengths and segment maps. A TMDB search result fills the form with the
-matched title, year, season, and episode titles but stores nothing; the selected result lives
-in memory until the operator saves it. The manual search and the lookup of a selected result
-ask TMDB for the interface language, so the names the operator picks and the library paths
-built from them are in the language the interface is in. Applying the mapping stores the
-roles, the episode
-numbers, the optional episode titles, and a library path for every produced title, and moves
-the disc to `ready`; for a television disc the save also stores the show and season.
+prefilled from the title lengths and segment maps. For a television disc the lookup starts at
+the lowest episode number the form holds when it is above one, so the operator sets the
+starting episode before searching when the disc is not the first of the season. A TMDB search
+result fills the form with the matched title, year, season, and episode titles but stores
+nothing; the selected result lives in memory until the operator saves it. The manual search
+and the lookup of a selected result ask TMDB for the interface language, so the names the
+operator picks and the library paths built from them are in the language the interface is in.
+Applying the mapping stores the roles, the episode numbers, the optional episode titles, and a
+library path for every produced title, and moves the disc to `ready`; for a television disc
+the save also stores the show and season.
 
 A lookup failure is logged and does not fail the scan. A disc whose label is generic is not
 searched at all: searching a label such as `DVDVOLUME` would produce a confident-looking wrong

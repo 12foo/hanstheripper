@@ -192,6 +192,7 @@
   "review.prompt.continue": "Continue {show}, season {season}",
   "review.lookup.title": "Search TMDB",
   "review.lookup.description": "Use this when the disc was not identified automatically. Searching and choosing a result replaces the title, year, season, and episode assignment below; nothing is stored until you save the mapping.",
+  "review.lookup.startEpisodeNote": "Set the episode numbers in the table before searching; the lookup begins at the lowest episode number in the form. This matters when the disc is not the first of its season.",
   "review.lookup.query": "Title",
   "review.lookup.placeholder": "Movie or series title",
   "review.lookup.search": "Search",

@@ -1,6 +1,7 @@
 package mapping
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -94,7 +95,7 @@ func TestTVPlanMapsEpisodesByRuntime(t *testing.T) {
 		{Number: 2, Title: "Second", Runtime: 44 * time.Minute},
 	}}
 
-	plan, err := TV(disc, show, season, planConfig(), 0, nil)
+	plan, err := TV(disc, show, season, planConfig(), 0, nil, 0)
 	if err != nil {
 		t.Fatalf("TV: %v", err)
 	}
@@ -131,7 +132,7 @@ func TestTVPlanFallsBackToContinuingNumbers(t *testing.T) {
 		{Number: 2, Title: "Second", Runtime: 44 * time.Minute},
 	}}
 
-	plan, err := TV(disc, show, season, planConfig(), 0, []int{1, 2, 3, 4, 5})
+	plan, err := TV(disc, show, season, planConfig(), 0, []int{1, 2, 3, 4, 5}, 0)
 	if err != nil {
 		t.Fatalf("TV: %v", err)
 	}
@@ -161,7 +162,7 @@ func TestTVPlanConfirmsEquallyLongEpisodesInOrder(t *testing.T) {
 		{Number: 2, Title: "Two", Runtime: 55 * time.Minute},
 	}}
 
-	plan, err := TV(disc, show, season, planConfig(), 0, nil)
+	plan, err := TV(disc, show, season, planConfig(), 0, nil, 0)
 	if err != nil {
 		t.Fatalf("TV: %v", err)
 	}
@@ -197,7 +198,7 @@ func TestTVPlanIgnoresTheSecondAngle(t *testing.T) {
 		{Number: 2, Title: "Second", Runtime: 44 * time.Minute},
 	}}
 
-	plan, err := TV(disc, show, season, planConfig(), 0, nil)
+	plan, err := TV(disc, show, season, planConfig(), 0, nil, 0)
 	if err != nil {
 		t.Fatalf("TV: %v", err)
 	}
@@ -303,7 +304,7 @@ func TestTVPlanContinuesAfterTheEpisodesOfAnotherDisc(t *testing.T) {
 	}
 	season := domain.Season{Number: 1, Episodes: episodes}
 
-	plan, err := TV(disc, show, season, planConfig(), 0, []int{1, 2})
+	plan, err := TV(disc, show, season, planConfig(), 0, []int{1, 2}, 0)
 	if err != nil {
 		t.Fatalf("TV: %v", err)
 	}
@@ -322,6 +323,138 @@ func TestTVPlanContinuesAfterTheEpisodesOfAnotherDisc(t *testing.T) {
 	}
 }
 
+// TestTVPlanStartsAtTheEpisodeTheOperatorNames covers a disc that is not the
+// first of its season. The operator sets the starting episode, and the plan
+// uses it instead of numbering the disc from one.
+func TestTVPlanStartsAtTheEpisodeTheOperatorNames(t *testing.T) {
+	disc := domain.DiscInfo{Titles: []domain.TitleInfo{
+		{SourceFileName: "00001.mpls", Duration: 45 * time.Minute, SegmentMap: []string{"1"}},
+		{SourceFileName: "00002.mpls", Duration: 45 * time.Minute, SegmentMap: []string{"2"}},
+		{SourceFileName: "00003.mpls", Duration: 45 * time.Minute, SegmentMap: []string{"3"}},
+		{SourceFileName: "00004.mpls", Duration: 45 * time.Minute, SegmentMap: []string{"4"}},
+	}}
+	show := domain.Show{TMDBID: 1, Name: "A Show", Year: 2011}
+	episodes := make([]domain.Episode, 0, 12)
+	for number := 1; number <= 12; number++ {
+		episodes = append(episodes, domain.Episode{
+			Number: number, Title: fmt.Sprintf("Episode %d", number), Runtime: 45 * time.Minute,
+		})
+	}
+	season := domain.Season{Number: 1, Episodes: episodes}
+
+	plan, err := TV(disc, show, season, planConfig(), 0, nil, 9)
+	if err != nil {
+		t.Fatalf("TV: %v", err)
+	}
+	if plan.Reason != domain.ReasonNone {
+		t.Fatalf("reason = %q, notes = %v", plan.Reason, plan.Notes)
+	}
+	for i, assignment := range plan.Assignments {
+		want := 9 + i
+		if assignment.Episode != want || assignment.EpisodeTitle != fmt.Sprintf("Episode %d", want) {
+			t.Errorf("%s = %+v, want episode %d", assignment.SourceFileName, assignment, want)
+		}
+	}
+}
+
+// TestTVPlanKeepsTheNamedStartWhenAnotherDiscIsAhead covers a set whose later
+// disc was mapped first: the highest assigned episode is past the start, but
+// the window still begins where the operator says it does.
+func TestTVPlanKeepsTheNamedStartWhenAnotherDiscIsAhead(t *testing.T) {
+	disc := domain.DiscInfo{Titles: []domain.TitleInfo{
+		{SourceFileName: "00001.mpls", Duration: 45 * time.Minute, SegmentMap: []string{"1"}},
+		{SourceFileName: "00002.mpls", Duration: 45 * time.Minute, SegmentMap: []string{"2"}},
+		{SourceFileName: "00003.mpls", Duration: 45 * time.Minute, SegmentMap: []string{"3"}},
+		{SourceFileName: "00004.mpls", Duration: 45 * time.Minute, SegmentMap: []string{"4"}},
+	}}
+	show := domain.Show{TMDBID: 1, Name: "A Show", Year: 2011}
+	episodes := make([]domain.Episode, 0, 20)
+	for number := 1; number <= 20; number++ {
+		episodes = append(episodes, domain.Episode{
+			Number: number, Title: fmt.Sprintf("Episode %d", number), Runtime: 45 * time.Minute,
+		})
+	}
+	season := domain.Season{Number: 1, Episodes: episodes}
+
+	plan, err := TV(disc, show, season, planConfig(), 0, []int{17}, 9)
+	if err != nil {
+		t.Fatalf("TV: %v", err)
+	}
+	if plan.Reason != domain.ReasonNone {
+		t.Fatalf("reason = %q, notes = %v", plan.Reason, plan.Notes)
+	}
+	for i, assignment := range plan.Assignments {
+		want := 9 + i
+		if assignment.Episode != want || assignment.EpisodeTitle != fmt.Sprintf("Episode %d", want) {
+			t.Errorf("%s = %+v, want episode %d", assignment.SourceFileName, assignment, want)
+		}
+	}
+}
+
+// TestTVPlanStartsTheFallbackNumberingAtTheNamedEpisode keeps a start that the
+// runtimes do not confirm: the plan waits, but it numbers from the start the
+// operator named rather than from the highest assigned episode.
+func TestTVPlanStartsTheFallbackNumberingAtTheNamedEpisode(t *testing.T) {
+	disc := domain.DiscInfo{Titles: []domain.TitleInfo{
+		{SourceFileName: "00001.mpls", Duration: 30 * time.Minute},
+		{SourceFileName: "00002.mpls", Duration: 31 * time.Minute},
+	}}
+	show := domain.Show{TMDBID: 1, Name: "A Show", Year: 2011}
+	episodes := make([]domain.Episode, 0, 12)
+	for number := 1; number <= 12; number++ {
+		episodes = append(episodes, domain.Episode{
+			Number: number, Title: fmt.Sprintf("Episode %d", number), Runtime: 45 * time.Minute,
+		})
+	}
+	season := domain.Season{Number: 1, Episodes: episodes}
+
+	plan, err := TV(disc, show, season, planConfig(), 0, nil, 9)
+	if err != nil {
+		t.Fatalf("TV: %v", err)
+	}
+	if plan.Reason != domain.ReasonMapping {
+		t.Fatalf("reason = %q, want mapping", plan.Reason)
+	}
+	byName := map[string]Assignment{}
+	for _, assignment := range plan.Assignments {
+		byName[assignment.SourceFileName] = assignment
+	}
+	if got := byName["00001.mpls"]; got.Episode != 9 || got.EpisodeTitle != "Episode 9" {
+		t.Errorf("00001 = %+v, want episode 9", got)
+	}
+	if got := byName["00002.mpls"]; got.Episode != 10 || got.EpisodeTitle != "Episode 10" {
+		t.Errorf("00002 = %+v, want episode 10", got)
+	}
+}
+
+// TestTVPlanWaitsWhenTheNamedStartIsTaken reports a start that lands on
+// episodes another disc assigned instead of shifting the window over them.
+func TestTVPlanWaitsWhenTheNamedStartIsTaken(t *testing.T) {
+	disc := domain.DiscInfo{Titles: []domain.TitleInfo{
+		{SourceFileName: "00001.mpls", Duration: 45 * time.Minute, SegmentMap: []string{"1"}},
+		{SourceFileName: "00002.mpls", Duration: 45 * time.Minute, SegmentMap: []string{"2"}},
+		{SourceFileName: "00003.mpls", Duration: 45 * time.Minute, SegmentMap: []string{"3"}},
+		{SourceFileName: "00004.mpls", Duration: 45 * time.Minute, SegmentMap: []string{"4"}},
+	}}
+	show := domain.Show{TMDBID: 1, Name: "A Show", Year: 2011}
+	episodes := make([]domain.Episode, 0, 12)
+	for number := 1; number <= 12; number++ {
+		episodes = append(episodes, domain.Episode{Number: number, Runtime: 45 * time.Minute})
+	}
+	season := domain.Season{Number: 1, Episodes: episodes}
+
+	plan, err := TV(disc, show, season, planConfig(), 0, []int{10}, 9)
+	if err != nil {
+		t.Fatalf("TV: %v", err)
+	}
+	if plan.Reason != domain.ReasonMapping {
+		t.Fatalf("reason = %q, want mapping", plan.Reason)
+	}
+	if len(plan.Notes) == 0 || !strings.Contains(plan.Notes[0], "episode 10 of season 1") {
+		t.Errorf("notes = %v, want the taken episode named", plan.Notes)
+	}
+}
+
 // TestTVPlanDoesNotReuseEpisodesOfAnotherDisc keeps a second disc from claiming
 // episodes that are already published, even when its titles would fit them.
 func TestTVPlanDoesNotReuseEpisodesOfAnotherDisc(t *testing.T) {
@@ -335,7 +468,7 @@ func TestTVPlanDoesNotReuseEpisodesOfAnotherDisc(t *testing.T) {
 		{Number: 2, Runtime: 45 * time.Minute},
 	}}
 
-	plan, err := TV(disc, show, season, planConfig(), 0, []int{1, 2})
+	plan, err := TV(disc, show, season, planConfig(), 0, []int{1, 2}, 0)
 	if err != nil {
 		t.Fatalf("TV: %v", err)
 	}
@@ -369,7 +502,7 @@ func TestTVPlanWaitsWhenNoWindowContinuesTheSeason(t *testing.T) {
 
 	// Episode 6 is taken by another disc, so the next episode is 7, which the
 	// season does not have.
-	plan, err := TV(disc, show, season, planConfig(), 0, []int{6})
+	plan, err := TV(disc, show, season, planConfig(), 0, []int{6}, 0)
 	if err != nil {
 		t.Fatalf("TV: %v", err)
 	}
@@ -394,7 +527,7 @@ func TestTVPlanFallsBackToTheClosestEpisodes(t *testing.T) {
 		{Number: 5, Title: "Five", Runtime: 60 * time.Minute},
 	}}
 
-	plan, err := TV(disc, show, season, planConfig(), 0, nil)
+	plan, err := TV(disc, show, season, planConfig(), 0, nil, 0)
 	if err != nil {
 		t.Fatalf("TV: %v", err)
 	}

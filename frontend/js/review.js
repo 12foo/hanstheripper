@@ -252,13 +252,15 @@ function continuationShow(editor) {
 }
 
 // continueShow maps this disc as the next one of a show the operator handled
-// before. The season comes from that disc, so the lookup continues the episode
-// list instead of claiming season one.
-function continueShow(disc) {
+// before. The season is passed in because the disc may continue that season or
+// start the one after it; the show is the same either way. The lookup still
+// continues after the episodes another disc assigned, so a season with no
+// mapping starts at episode one and a partly mapped one continues.
+function continueShow(disc, season) {
   const editor = state.editor;
   if (!editor || !editor.suggestions) return;
   setKind('tv');
-  editor.decision.season = disc.season;
+  editor.decision.season = season;
   editor.lookup.query = disc.title || '';
   editor.kindChosen = true;
   pickTMDB({ kind: 'tv', tmdb_id: disc.tmdb_id });
@@ -704,10 +706,18 @@ function kindPrompt(editor) {
       ? m('div', { class: 'mapping__actions' }, [
           m(
             Button,
-            { onclick: () => continueShow(show) },
+            { onclick: () => continueShow(show, show.season) },
             t('review.prompt.continue', {
               show: show.title || t('disc.unnamed'),
               season: show.season,
+            }),
+          ),
+          m(
+            Button,
+            { onclick: () => continueShow(show, show.season + 1) },
+            t('review.prompt.nextSeason', {
+              show: show.title || t('disc.unnamed'),
+              season: show.season + 1,
             }),
           ),
         ])

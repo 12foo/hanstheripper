@@ -244,7 +244,11 @@ episode set before the search.
 
 The review view handles the discs that the metadata lookup did not resolve. It asks whether
 the disc holds a movie or a television season and turns the answer into title roles, episode
-numbers, and library paths.
+numbers, and library paths. When the most recently seen disc carries a mapped show, the
+prompt also offers that show twice: once continuing its season and once continuing the season
+after it. Nothing on the inserted disc says which of the two it is, so the operator chooses.
+Both run the same lookup with the chosen season, which starts at episode one for a season
+with no mapping and continues after the episodes another disc assigned otherwise.
 
 The form shows the titles that can become library files, one row per title, with only what
 the decision needs: the source name, the duration, the streams the selection rule keeps, and

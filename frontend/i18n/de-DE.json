@@ -190,6 +190,7 @@
   "review.loadFailed": "Der Zuordnungsvorschlag konnte nicht geladen werden",
   "review.prompt.title": "Was ist auf dieser Disc?",
   "review.prompt.continue": "Fortsetzung von {show}, Staffel {season}",
+  "review.prompt.nextSeason": "Fortsetzung von {show} in Staffel {season}",
   "review.lookup.title": "TMDB durchsuchen",
   "review.lookup.description": "Nutze das, wenn die Disc nicht automatisch erkannt wurde. Eine Suche und die Auswahl eines Ergebnisses ersetzen Titel, Jahr, Staffel und Folgenzuordnung unten; gespeichert wird erst beim Speichern der Zuordnung.",
   "review.lookup.startEpisodeNote": "Trage vor der Suche die Folgennummern in der Tabelle ein; die Suche beginnt bei der niedrigsten Folgennummer im Formular. Das ist wichtig, wenn die Disc nicht die erste einer Staffel ist.",

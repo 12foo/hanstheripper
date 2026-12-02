@@ -12,7 +12,7 @@
 // state "needs_info". The review list turns that into a decision.
 
 import m from './mithril.js';
-import { api } from './api.js';
+import { api, createRefresh } from './api.js';
 import { t } from './i18n.js';
 import {
   Badge,
@@ -50,28 +50,16 @@ const state = {
   systemError: null,
 };
 
-function refresh() {
-  if (state.loading) return;
-  state.loading = true;
-
-  Promise.all([api.driveStatus(), api.listDiscs()])
-    .then(([drive, discs]) => {
-      state.drive = drive;
-      // Completed discs belong to the history. The dashboard is the view of
-      // work that is still in progress, including a disc whose titles failed
-      // and wait for the operator.
-      state.discs = (discs.discs || []).filter((disc) => disc.state !== 'done');
-      state.error = null;
-    })
-    .catch((error) => {
-      state.error = error;
-    })
-    .finally(() => {
-      state.loading = false;
-      state.loaded = true;
-      m.redraw();
-    });
-}
+const refresh = createRefresh(state, {
+  request: () => Promise.all([api.driveStatus(), api.listDiscs()]),
+  apply: ([drive, discs]) => {
+    state.drive = drive;
+    // Completed discs belong to the history. The dashboard is the view of
+    // work that is still in progress, including a disc whose titles failed
+    // and wait for the operator.
+    state.discs = (discs.discs || []).filter((disc) => disc.state !== 'done');
+  },
+});
 
 let unsubscribe = null;
 

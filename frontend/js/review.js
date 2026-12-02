@@ -13,7 +13,7 @@
 // list in the configuration covers the disc.
 
 import m from './mithril.js';
-import { api } from './api.js';
+import { api, createRefresh } from './api.js';
 import { language, t } from './i18n.js';
 import {
   Banner,
@@ -50,32 +50,19 @@ const state = {
   editor: null,
 };
 
-function refresh() {
-  if (state.loading) return;
-  state.loading = true;
-
-  api
-    .listDiscs()
-    .then((result) => {
-      const all = result.discs || [];
-      state.all = all;
-      state.discs = all.filter((disc) => disc.state === 'needs_info');
-      state.error = null;
-      if (state.editor && !state.discs.some((disc) => disc.id === state.editor.discId)) {
-        // The disc is no longer waiting for a decision, so the form has
-        // nothing left to send.
-        state.editor = null;
-      }
-    })
-    .catch((error) => {
-      state.error = error;
-    })
-    .finally(() => {
-      state.loading = false;
-      state.loaded = true;
-      m.redraw();
-    });
-}
+const refresh = createRefresh(state, {
+  request: () => api.listDiscs(),
+  apply: (result) => {
+    const all = result.discs || [];
+    state.all = all;
+    state.discs = all.filter((disc) => disc.state === 'needs_info');
+    if (state.editor && !state.discs.some((disc) => disc.id === state.editor.discId)) {
+      // The disc is no longer waiting for a decision, so the form has nothing
+      // left to send.
+      state.editor = null;
+    }
+  },
+});
 
 let unsubscribe = null;
 

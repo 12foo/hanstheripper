@@ -7,7 +7,7 @@
 // library.
 
 import m from './mithril.js';
-import { api } from './api.js';
+import { api, createRefresh } from './api.js';
 import { t } from './i18n.js';
 import {
   Banner,
@@ -29,25 +29,12 @@ const state = {
   actionError: null,
 };
 
-function refresh() {
-  if (state.loading) return;
-  state.loading = true;
-
-  api
-    .listDiscs('done')
-    .then((result) => {
-      state.discs = result.discs || [];
-      state.error = null;
-    })
-    .catch((error) => {
-      state.error = error;
-    })
-    .finally(() => {
-      state.loading = false;
-      state.loaded = true;
-      m.redraw();
-    });
-}
+const refresh = createRefresh(state, {
+  request: () => api.listDiscs('done'),
+  apply: (result) => {
+    state.discs = result.discs || [];
+  },
+});
 
 let unsubscribe = null;
 

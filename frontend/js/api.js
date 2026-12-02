@@ -1,5 +1,11 @@
 // Thin wrapper around fetch. Every endpoint answers with JSON; an error
 // response carries {error, problems?}.
+//
+// The module also holds the load cycle the views share. It lives here rather
+// than with the components because it describes what a request means, and the
+// components stay presentational.
+
+import m from './mithril.js';
 
 export class ApiError extends Error {
   constructor(message, status, data) {
@@ -35,6 +41,33 @@ async function request(method, path, body) {
     throw new ApiError(message, response.status, data);
   }
   return data;
+}
+
+// createRefresh returns the load cycle every view shares: one request at a
+// time, the last error kept until a request succeeds, and one redraw when the
+// answer is in. The view supplies the request and what to do with its result,
+// and the returned function is what the view calls on an event and from its
+// buttons.
+export function createRefresh(state, { request, apply }) {
+  return function refresh() {
+    if (state.loading) return;
+    state.loading = true;
+
+    Promise.resolve()
+      .then(request)
+      .then((result) => {
+        apply(result);
+        state.error = null;
+      })
+      .catch((error) => {
+        state.error = error;
+      })
+      .finally(() => {
+        state.loading = false;
+        state.loaded = true;
+        m.redraw();
+      });
+  };
 }
 
 export const api = {

@@ -14,11 +14,17 @@ import (
 //
 // For a movie the longest title is the main feature and everything else is
 // ignored. For a television disc the titles that are long enough are numbered
-// in source file name order, after the play-alls and duplicates are dropped:
+// in the order the disc plays them:
 //
-//   - A play-all is a title whose segment set is a strict superset of another
-//     title's segment set. It contains several episodes in sequence and is
-//     never published.
+//   - A play-all is a title whose segments are the concatenation of the
+//     segments of two or more other titles, which is what a disc offers as
+//     "play all". Its parts are the episodes, in the play-all's order, and the
+//     titles the play-all does not contain are left out. The play-all is never
+//     published.
+//   - A title whose segment set is a strict superset of another one's is
+//     treated as a play-all as well, but only when no title passes the exact
+//     test, and its parts are numbered in source file name order. That rule
+//     also catches a play-all that contains a segment no single title has.
 //   - Duplicates are titles with identical segment sets. The first one in
 //     source file name order is kept.
 //
@@ -77,29 +83,7 @@ func Prefill(disc domain.DiscInfo, kind domain.Kind, cfg config.Config) Decision
 // one, keyed by source file name. Titles that are not in the map are suggested
 // as ignored.
 func assignEpisodes(titles []domain.TitleInfo, minSeconds int) map[string]int {
-	minimum := int64(0)
-	if minSeconds > 0 {
-		minimum = int64(minSeconds) * 1000
-	}
-
-	var candidates []domain.TitleInfo
-	for _, title := range titles {
-		if title.Duration.Milliseconds() < minimum {
-			continue
-		}
-		candidates = append(candidates, title)
-	}
-
-	kept := make([]domain.TitleInfo, 0, len(candidates))
-	for _, title := range candidates {
-		if isPlayAll(title, candidates) {
-			continue
-		}
-		if isDuplicate(title, kept) {
-			continue
-		}
-		kept = append(kept, title)
-	}
+	kept := episodeCandidates(titles, minSeconds)
 
 	numbers := make(map[string]int, len(kept))
 	for i, title := range kept {
@@ -109,8 +93,9 @@ func assignEpisodes(titles []domain.TitleInfo, minSeconds int) map[string]int {
 }
 
 // sortedTitles returns the titles ordered by source file name. That is the
-// order the design uses for episode numbering, and it is stable for a disc
-// because the source file name does not depend on the MakeMKV version.
+// order of the decision list the interface shows, and without a play-all it is
+// also the order the episodes are numbered in. It is stable for a disc because
+// the source file name does not depend on the MakeMKV version.
 func sortedTitles(titles []domain.TitleInfo) []domain.TitleInfo {
 	ordered := make([]domain.TitleInfo, len(titles))
 	copy(ordered, titles)

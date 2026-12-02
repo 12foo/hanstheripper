@@ -110,6 +110,31 @@ func TestPrefillTV(t *testing.T) {
 	}
 }
 
+// TestPrefillTVUsesThePlayAllOrder covers what the play-all is for: the source
+// file name order of the episodes is not the order the disc plays them in, and
+// the titles the play-all does not contain are extras rather than episodes.
+func TestPrefillTVUsesThePlayAllOrder(t *testing.T) {
+	disc := domain.DiscInfo{Titles: []domain.TitleInfo{
+		title("C1", 20, "3", "4"),
+		title("C2", 21, "1", "2"),
+		title("C9", 41, "1", "2", "3", "4"),
+		title("EX1", 45, "7", "8"),
+	}}
+
+	got := roles(Prefill(disc, domain.KindTV, testConfig()))
+	want := map[string]string{
+		"C2":  "episode 1",
+		"C1":  "episode 2",
+		"C9":  "ignore",
+		"EX1": "ignore",
+	}
+	for name, role := range want {
+		if got[name] != role {
+			t.Errorf("%s = %q, want %q", name, got[name], role)
+		}
+	}
+}
+
 // TestPrefillTVWithoutSegmentMaps covers a report that carries no segment maps:
 // every long enough title becomes an episode in source name order, and no
 // title is discarded as a play-all or a duplicate.

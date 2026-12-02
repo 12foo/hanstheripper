@@ -118,14 +118,15 @@ func Movie(disc domain.DiscInfo, movie domain.Movie, cfg config.Config) (Plan, e
 // mapping onto episodes that are already published.
 //
 // The candidates are the titles that are long enough after the play-alls and
-// duplicates are removed, in source file name order. When the candidates fit
-// one contiguous window of the free episodes in that order, the plan is
-// resolved and carries the real episode numbers and titles: a disc plays its
-// episodes in order, so the titles are compared with the episodes in order
-// rather than each title with its closest episode. That is what lets a disc of
-// equally long episodes map without a human. Otherwise the plan numbers the
-// candidates in order after the highest assigned episode and waits for the
-// operator.
+// duplicates are removed, in the order the disc plays them: the play-all's
+// order when the disc has one, source file name order otherwise. When the
+// candidates fit one contiguous window of the free episodes in that order, the
+// plan is resolved and carries the real episode numbers and titles: a disc
+// plays its episodes in order, so the titles are compared with the episodes in
+// order rather than each title with its closest episode. That is what lets a
+// disc of equally long episodes map without a human. Otherwise the plan
+// numbers the candidates in order after the highest assigned episode and waits
+// for the operator.
 func TV(disc domain.DiscInfo, show domain.Show, season domain.Season, cfg config.Config, taken []int) (Plan, error) {
 	if strings.TrimSpace(show.Name) == "" {
 		return Plan{}, fmt.Errorf("mapping: plan season %d: the metadata has no show name", season.Number)
@@ -222,22 +223,18 @@ func TV(disc domain.DiscInfo, show domain.Show, season domain.Season, cfg config
 	return plan, nil
 }
 
-// episodeCandidates returns the titles that can be an episode, in source file
-// name order: the titles that are long enough, without the play-alls and
-// without duplicates.
+// episodeCandidates returns the titles that can be an episode: the titles that
+// are long enough, without the play-alls and without duplicates.
+//
+// The order is the order the disc plays them in. When the disc has a play-all,
+// that order comes from the play-all's segment map, and the titles it does not
+// contain are left out: they are extras, and the play-all is the disc saying
+// what an episode is. Without a play-all the titles are numbered in source
+// file name order, which is an authoring artifact and only a guess.
 func episodeCandidates(titles []domain.TitleInfo, minSeconds int) []domain.TitleInfo {
-	minimum := int64(0)
-	if minSeconds > 0 {
-		minimum = int64(minSeconds) * 1000
-	}
-
-	ordered := sortedTitles(titles)
-	long := make([]domain.TitleInfo, 0, len(ordered))
-	for _, title := range ordered {
-		if title.Duration.Milliseconds() < minimum {
-			continue
-		}
-		long = append(long, title)
+	long := rippable(titles, minSeconds)
+	if playAll, ok := findPlayAll(long); ok {
+		return playAll.Episodes
 	}
 
 	kept := make([]domain.TitleInfo, 0, len(long))

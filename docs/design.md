@@ -75,10 +75,13 @@ The split, remap, notes, eject, and simulate endpoints answer `501`.
   playlist.
 - **Produced title**: a title whose role is `main` or `episode`. It becomes one library file.
   A title with role `ignore` is never ripped or published.
-- **Play all**: a title that contains several episodes in sequence. It is an authoring
+- **Play all**: a title that plays several episodes one after another. It is an authoring
   artifact and is never published.
-- **Segment map**: the list of media segments a playlist references. Two titles with the same
-  segment map contain the same content.
+- **Segment map**: the list of media segments a playlist references, in the order the playlist
+  references them. On Blu-ray a segment is a file name and is unique on the disc, so two
+  titles with the same map contain the same content. On DVD a segment is a cell number within
+  one title set, so the same map in two different title sets says nothing; only the durations
+  show that the content differs.
 - **Staging**: the working area below `staging_dir`. It holds ripped files, encoded files,
   logs, and per-disc state that is not needed after completion.
 - **Library**: the permanent collection below `movies_root` and `tv_root`.
@@ -165,8 +168,10 @@ searched: it would produce a confident-looking wrong match.
 A year in brackets, or one at the end of a label after a separator, is removed before the
 search and used to confirm the result. A four-digit number at the start of a title is left
 alone, because it is more often part of the title (`2001: A Space Odyssey`, `1917`). A season
-marker (`Season 2`, `Staffel 2`, `S2`) makes the disc a television disc. Without one a movie
-is tried first and a show second.
+marker (`Season 2`, `Staffel 2`, `S2`) makes the disc a television disc. So does a play-all,
+which is a structural statement rather than a guess about the label. Without either, a movie
+is tried first and a show second, because a false television match needs several episode
+runtimes to agree while a false movie match needs one.
 
 The lookup reads the movie record, or the show record and one season. A show and its season
 are stored only when a mapping is written, together with the disc's show reference. Stored
@@ -182,17 +187,18 @@ when exactly one hit confirms it — the longest title is at least 1.3 times as 
 second longest and its duration is within ten percent of the TMDB runtime. Two films that fit
 one disc equally well are a tie the operator resolves; the first hit is never taken.
 
-A television disc is mapped automatically only when its candidates, in source file name
-order, fit one contiguous window of the episodes in order: each title within three minutes or
-eight percent of the episode at the same position, whichever is larger. Order is what
-identifies an episode when the runtimes are alike, which is the common case for a season of
-equal-length episodes. Episodes that another disc of the same show and season already
-assigned are not part of the window, so a second disc continues the set instead of mapping
-onto published episodes. A window that starts right after the highest assigned episode wins a
-tie, because discs are usually handled in order. When no window fits, each title is paired
-with its closest free episode, so a disc whose titles are not contiguous still maps. The
-candidate set uses the same `min_title_seconds`, play-all, and duplicate rules as the manual
-prefill.
+A television disc is mapped automatically only when its candidates fit one contiguous window
+of the episodes in order: each title within three minutes or eight percent of the episode at
+the same position, whichever is larger. The order of the candidates is the order the disc
+plays its titles in: a detected play-all gives it, and otherwise it is the source file name
+order. Order is what identifies an episode when the runtimes are alike, which is the common
+case for a season of equal-length episodes. Episodes that another disc of the same show and
+season already assigned are not part of the window, so a second disc continues the set
+instead of mapping onto published episodes. A window that starts right after the highest
+assigned episode wins a tie, because discs are usually handled in order. When no window fits,
+each title is paired with its closest free episode, so a disc whose titles are not contiguous
+still maps. The candidate set uses the same `min_title_seconds`, play-all, and duplicate
+rules as the manual prefill.
 
 When either condition fails, the disc stays in `needs_info` with the reason `mapping`, and the
 review form keeps the manual suggestion. A lookup failure is logged and never fails the scan:
@@ -231,13 +237,22 @@ The form is prefilled with a suggestion:
 
 - Movie: the longest title is the main feature, everything else is ignored. Ties go to the
   first title in source file name order.
-- Television: titles shorter than `min_title_seconds` are ignored. Among the rest, a play-all
-  is ignored when its segment set is a strict superset of another candidate's segment set,
-  and a duplicate is ignored when its segment set equals a title that was already kept. The
-  remaining titles are numbered from one in source file name order.
+- Television: titles shorter than `min_title_seconds` are ignored. A play-all is a title whose
+  segments are the concatenation of the segments of two or more other titles that are long
+  enough, each used once, and whose durations add up to the play-all's duration. Its parts
+  are the episodes, in the play-all's order, and the titles it does not contain are ignored
+  as extras; that order comes from the disc and replaces the source file name order, which is
+  only an authoring artifact. Without a play-all, a title whose segment set is a strict
+  superset of another candidate's is dropped as a play-all, a duplicate is dropped when its
+  segment set equals a title that was already kept, and the remaining titles are numbered
+  from one in source file name order.
 
 The play-all and duplicate rules only compare titles that carry segment maps. An empty map
-would otherwise look like a subset of every other title.
+would otherwise look like a subset of every other title. When the exact play-all test finds
+nothing, the prefill and the automatic mapping fall back to the superset test, which also
+catches a play-all that references a segment no single title has. The exact test is the only
+one that yields the order of the episodes, and a disc it does not fire on is no evidence of a
+movie, so the fallback keeps its own rules instead of concluding anything.
 
 The whole decision is sent and stored in one transaction: the disc metadata, each title's
 role, episode number, episode title, and output path, and the resulting disc state. An

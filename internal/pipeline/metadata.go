@@ -117,6 +117,19 @@ func (w *analyzer) lookupMetadata(ctx context.Context, disc domain.Disc, info do
 	lookupCtx, cancel := context.WithTimeout(ctx, cfg.InfoTimeout)
 	defer cancel()
 
+	// A play-all makes the disc a television disc: a disc that plays several
+	// titles one after another in one title is a set of episodes, however the
+	// label is written. It is the only structural evidence available here, and
+	// it is strong enough to search the show first instead of the movie.
+	playAllTV := false
+	if playAll, ok := mapping.FindPlayAll(info.Titles, cfg.MinTitleSeconds); ok {
+		playAllTV = true
+		w.app.log.Info("the disc has a play-all title", "disc", disc.ID,
+			"title", playAll.SourceFileName, "episodes", len(playAll.Episodes))
+		logMetadata(logFile, "metadata: %s plays %d titles in a row, so the disc is searched as a show first",
+			playAll.SourceFileName, len(playAll.Episodes))
+	}
+
 	for _, candidate := range candidates {
 		if lookupCtx.Err() != nil {
 			return
@@ -124,11 +137,11 @@ func (w *analyzer) lookupMetadata(ctx context.Context, disc domain.Disc, info do
 		logMetadata(logFile, "metadata: searching %q (year %d, season %d) from %s",
 			candidate.Name, candidate.Year, candidate.Season, candidate.Source)
 
-		// A season marker makes the disc a television disc first. Without
-		// one, a movie is the better default: a false television match needs
-		// several episode runtimes to agree, while a false movie match needs
-		// one runtime.
-		if candidate.Season > 0 {
+		// A season marker makes the disc a television disc first, and so does
+		// a play-all. Without either, a movie is the better default: a false
+		// television match needs several episode runtimes to agree, while a
+		// false movie match needs one runtime.
+		if candidate.Season > 0 || playAllTV {
 			if w.tryShow(lookupCtx, disc, info, titles, cfg, candidate, logFile) {
 				return
 			}

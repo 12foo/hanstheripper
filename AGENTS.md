@@ -90,10 +90,13 @@ name MakeMKV reports, and the mount label. A movie is searched with the year fro
 name, then the year before it, then without a year, and is mapped automatically when exactly
 one hit confirms it: the longest title dominates the second longest and its duration matches
 the TMDB runtime within ten percent. A television disc is mapped automatically when its
-candidates fit one contiguous window of the free episodes in source file name order, within
-three minutes or eight percent; episodes that another disc of the same season assigned are
-excluded, so a second disc continues the set. A disc whose label carries no season marker
-continues the season of the most recently seen disc of the show. A show and its season are
+candidates fit one contiguous window of the free episodes in the order the disc plays them,
+within three minutes or eight percent; episodes that another disc of the same season assigned
+are excluded, so a second disc continues the set. A disc whose label carries no season marker
+continues the season of the most recently seen disc of the show. A play-all is a title whose
+segments are the concatenation of the segments of other rippable titles and whose duration is
+the sum of theirs; it supplies the episode order, and it makes the disc a television disc, so
+the show is searched before the movie even without a season marker. A show and its season are
 stored only when a mapping is written, so a later disc of the same season reuses the episode
 list and continues the numbering. A show
 and its seasons are removed when the last disc that refers to them is deleted or falls out

@@ -171,6 +171,64 @@ func TestAnalyzerMapsASeasonFromMetadata(t *testing.T) {
 	}
 }
 
+// A disc whose name carries no season marker is searched as a movie first
+// unless the disc itself says otherwise. A play-all says otherwise, and the
+// movie result here would confirm the disc if it were asked first.
+func TestAnalyzerSearchesTheShowFirstForAPlayAllDisc(t *testing.T) {
+	root := writeDiscTree(t)
+	info := domain.DiscInfo{
+		Name: "A Show",
+		Titles: []domain.TitleInfo{
+			{Index: 0, SourceFileName: "00001.mpls", Duration: 45 * time.Minute, SegmentMap: []string{"1"}, Tracks: audioTracks()},
+			{Index: 1, SourceFileName: "00002.mpls", Duration: 44 * time.Minute, SegmentMap: []string{"2"}, Tracks: audioTracks()},
+			{Index: 2, SourceFileName: "00003.mpls", Duration: 89 * time.Minute, SegmentMap: []string{"1", "2"}, Tracks: audioTracks()},
+		},
+	}
+	var searches []string
+	metadata := fakeMetadata{
+		movieHits: []tmdb.MovieHit{{TMDBID: 603, Title: "A Show", Year: 2011}},
+		movie:     domain.Movie{TMDBID: 603, Title: "A Show", Year: 2011, Runtime: 89 * time.Minute},
+		showHits:  []tmdb.ShowHit{{TMDBID: 100, Name: "A Show", Year: 2011}},
+		season: domain.Season{Number: 1, Episodes: []domain.Episode{
+			{Number: 1, Title: "Pilot", Runtime: 45 * time.Minute},
+			{Number: 2, Title: "Second", Runtime: 44 * time.Minute},
+		}},
+		searches: &searches,
+	}
+	app, db, _ := testScanApp(t, Drivers{MakeMKV: fakeMakeMKV{info: info}, Metadata: metadata}, &fakeDrive{root: root})
+
+	ctx := context.Background()
+	if err := newAnalyzer(app).scan(ctx); err != nil {
+		t.Fatalf("scan: %v", err)
+	}
+
+	discs, err := db.ListDiscs(ctx, "")
+	if err != nil || len(discs) != 1 {
+		t.Fatalf("ListDiscs: %d discs, %v", len(discs), err)
+	}
+	disc := discs[0]
+	if disc.Kind != domain.KindTV || disc.Title != "A Show" || disc.Season != 1 {
+		t.Errorf("disc metadata = %+v, want a mapped show", disc)
+	}
+	if len(searches) == 0 || !strings.HasPrefix(searches[0], "show:") {
+		t.Errorf("searches = %v, want the show first", searches)
+	}
+	if len(searches) != 1 {
+		t.Errorf("searches = %v, want the movie not to be searched at all", searches)
+	}
+
+	titles, err := db.Titles(ctx, disc.ID)
+	if err != nil {
+		t.Fatalf("Titles: %v", err)
+	}
+	if titles[0].Episode != 1 || titles[1].Episode != 2 {
+		t.Errorf("episode numbers = %d, %d", titles[0].Episode, titles[1].Episode)
+	}
+	if titles[2].Role != domain.RoleIgnore {
+		t.Errorf("the play-all = %+v", titles[2])
+	}
+}
+
 func TestAnalyzerDoesNotStoreMetadataWhenTheSeasonDoesNotConfirm(t *testing.T) {
 	root := writeDiscTree(t)
 	info := domain.DiscInfo{

@@ -151,7 +151,8 @@ A ripped title is encoded into one library file. The encode worker claims the ol
 whose rip is finished and builds the encode from the stored ffprobe result of the ripped file:
 the source height decides whether the format's scaling arguments apply, and each configured
 audio target gets one track per kept language, chosen by channel count first and by the
-lossless flag on a tie, so that a native mix is preferred over a downmix. The configured video
+lossless flag on a tie, so that a native mix is preferred over a downmix; the default target
+of the first kept language becomes the only default audio track. The configured video
 format names an entry in `presets.json`; the encoder turns it into the video flags, copies
 every subtitle stream the rip left, and maps the chapters for a full-length title but not for a
 split row. A non-empty `custom_args` replaces the generated video, audio, and subtitle flags.

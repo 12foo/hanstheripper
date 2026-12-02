@@ -142,6 +142,54 @@ func TestAudioProducesEveryLanguageInTheConfiguredOrder(t *testing.T) {
 	}
 }
 
+func TestAudioMarksOnlyThePreferredLanguageAsDefault(t *testing.T) {
+	media := audioMedia(
+		domain.Track{Language: "ger", Channels: 6, Codec: "dts"},
+		domain.Track{Language: "eng", Channels: 6, Codec: "ac3"},
+	)
+
+	tracks, _, err := Audio(media, []string{"eng", "ger"}, audioTargets())
+	if err != nil {
+		t.Fatalf("Audio: %v", err)
+	}
+	if len(tracks) != 4 {
+		t.Fatalf("got %d tracks, want 2 languages times 2 targets", len(tracks))
+	}
+
+	// The default target is the AC-3 5.1 target, so the one default track is
+	// the second track of the preferred language, eng.
+	defaults := 0
+	for i, track := range tracks {
+		if track.Default {
+			defaults++
+		}
+		if want := i == 1; track.Default != want {
+			t.Errorf("track %d (%s %s) default = %v, want %v",
+				i, track.Language, track.Codec, track.Default, want)
+		}
+	}
+	if defaults != 1 {
+		t.Errorf("got %d default tracks, want exactly one", defaults)
+	}
+}
+
+func TestAudioGivesTheDefaultToTheNextLanguageWhenThePreferredOneIsMissing(t *testing.T) {
+	media := audioMedia(domain.Track{Language: "ger", Channels: 6, Codec: "ac3"})
+
+	tracks, _, err := Audio(media, []string{"eng", "ger"}, audioTargets())
+	if err != nil {
+		t.Fatalf("Audio: %v", err)
+	}
+	if len(tracks) != 2 {
+		t.Fatalf("got %d tracks, want the two ger targets", len(tracks))
+	}
+	for i, track := range tracks {
+		if want := i == 1; track.Default != want {
+			t.Errorf("track %d (%s) default = %v, want %v", i, track.Codec, track.Default, want)
+		}
+	}
+}
+
 func TestAudioMatchesTheCanonicalLanguageCode(t *testing.T) {
 	// A disc may report the terminology variant, while the configuration is
 	// canonicalized to the bibliographic one.

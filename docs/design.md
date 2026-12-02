@@ -548,6 +548,12 @@ ffprobe result of the rip:
    Channels are never invented by upmixing.
 3. A lossless track wins a tie.
 
+Exactly one output track carries the default flag: the default target of the first language in
+`audio_langs` that the rip actually carries. The same target in the other languages is copied
+without the default flag, because a file with two default audio tracks gives the player no
+rule for which one to play. When the preferred language is missing from the rip, the next
+language in the list takes its place.
+
 Subtitles are not selected again during encoding. The rip has already filtered them by
 `subtitle_langs`, so every subtitle stream that survives is copied into the output.
 

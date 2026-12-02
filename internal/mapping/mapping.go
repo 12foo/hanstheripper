@@ -531,6 +531,13 @@ func StreamSelection(tracks []domain.Track, cfg config.Config) (kept []bool, rea
 // each configured target it picks the best source track: a track whose
 // channel count matches the target, otherwise the track with the most
 // channels, preferring a lossless track on a tie.
+//
+// Only one output track is the default: the default target of the first
+// language in langs that the ripped file carries. The same target in the other
+// languages is copied without the default flag, because a file with two
+// default audio tracks leaves the player no rule for which one to play. When
+// the preferred language is missing from the rip, the next one takes its
+// place.
 func Audio(media domain.Media, langs []string, targets []config.AudioTarget) ([]ffmpeg.AudioTrack, []Warning, error) {
 	if len(langs) == 0 {
 		return nil, nil, fmt.Errorf("mapping: no audio languages are configured")
@@ -544,6 +551,7 @@ func Audio(media domain.Media, langs []string, targets []config.AudioTarget) ([]
 	var warnings []Warning
 
 	seen := make(map[string]bool, len(langs))
+	preferred := true
 	for _, code := range langs {
 		language := lang.Canonical(code)
 		if language == "" || seen[language] {
@@ -587,9 +595,10 @@ func Audio(media domain.Media, langs []string, targets []config.AudioTarget) ([]
 				Bitrate:  target.Bitrate,
 				Language: language,
 				Title:    target.Title,
-				Default:  target.Default,
+				Default:  target.Default && preferred,
 			})
 		}
+		preferred = false
 	}
 
 	// Every encoded file must carry audio. A configuration whose languages

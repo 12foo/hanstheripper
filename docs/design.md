@@ -73,6 +73,14 @@ The split, remap, notes, eject, and simulate endpoints answer `501`.
 - **Disc**: one physical disc, identified by a hash of its navigation files.
 - **Title**: one entry in MakeMKV's title list. On DVD this is a PGC; on Blu-ray it is a
   playlist.
+- **Angle**: one of several versions of the same program on a DVD, selected with the player's
+  angle button. Angle one is the version a player shows unless someone presses that button,
+  so it is the copy that plays normally. MakeMKV reports one title per angle under the same
+  source file id, and the parse appends the angle to a repeated name (`C1#1`, `C1#2`) so that
+  the source file name stays an identifier. A title that is not part of a multi-angle program
+  carries no angle and keeps its name. A disc is mapped and ripped with one angle throughout:
+  the review form shows the titles of one angle and switches all of them together, and the
+  automatic lookup uses the first angle.
 - **Produced title**: a title whose role is `main` or `episode`. It becomes one library file.
   A title with role `ignore` is never ripped or published.
 - **Play all**: a title that plays several episodes one after another. It is an authoring
@@ -184,8 +192,9 @@ A movie is searched with the year from the disc name, then with the year before 
 often released the year after the film), then without a year. A year-less result is not a
 weaker match: every hit still has to confirm the disc. A movie is mapped automatically only
 when exactly one hit confirms it — the longest title is at least 1.3 times as long as the
-second longest and its duration is within ten percent of the TMDB runtime. Two films that fit
-one disc equally well are a tie the operator resolves; the first hit is never taken.
+second longest, counting only first angles, and its duration is within ten percent of the
+TMDB runtime. Two films that fit one disc equally well are a tie the operator resolves; the
+first hit is never taken.
 
 A television disc is mapped automatically only when its candidates fit one contiguous window
 of the episodes in order: each title within three minutes or eight percent of the episode at
@@ -197,8 +206,8 @@ season already assigned are not part of the window, so a second disc continues t
 instead of mapping onto published episodes. A window that starts right after the highest
 assigned episode wins a tie, because discs are usually handled in order. When no window fits,
 each title is paired with its closest free episode, so a disc whose titles are not contiguous
-still maps. The candidate set uses the same `min_title_seconds`, play-all, and duplicate
-rules as the manual prefill.
+still maps. The candidate set uses the same `min_title_seconds`, play-all, duplicate, and
+angle rules as the manual prefill.
 
 When either condition fails, the disc stays in `needs_info` with the reason `mapping`, and the
 review form keeps the manual suggestion. A lookup failure is logged and never fails the scan:
@@ -231,8 +240,11 @@ title is which and only widens the table. Titles shorter than `min_title_seconds
 away beneath the table, because the disc never rips them and they would otherwise outnumber
 the rows that matter; the threshold travels with the suggestion so that the client does not
 repeat it, and a title that already has a role is never folded away, so a stored decision
-cannot hide. The TMDB search is the first block of the form while the disc has no title and
-folds away once the prefill named one; it opens again when a lookup returns notes.
+cannot hide. A multi-angle disc is shown one angle at a time, with a switch that replaces the
+whole title decision from the suggestion for the chosen angle: the disc is ripped with one
+angle throughout, so the other angles are not a separate decision. The TMDB search is the
+first block of the form while the disc has no title and folds away once the prefill named
+one; it opens again when a lookup returns notes.
 
 For a movie, the decision needs a title, a year, and exactly one main feature. Every other
 title is ignored. For a television disc, it needs a show name, the year the show started, a
@@ -247,11 +259,13 @@ The form is prefilled with a suggestion:
 
 - Movie: the longest title is the main feature, everything else is ignored. Ties go to the
   first title in source file name order.
-- Television: titles shorter than `min_title_seconds` are ignored. A play-all is a title whose
-  segments are the concatenation of the segments of two or more other titles that are long
-  enough, each used once, and whose durations add up to the play-all's duration. Its parts
-  are the episodes, in the play-all's order, and the titles it does not contain are ignored
-  as extras; that order comes from the disc and replaces the source file name order, which is
+- Television: titles shorter than `min_title_seconds` are ignored, and only the titles of the
+  chosen angle are considered: MakeMKV reports each angle of a program as its own title, and
+  mapping them all would number every episode twice. A play-all is a title whose segments are
+  the concatenation of the segments of two or more other titles that are long enough, each
+  used once, and whose durations add up to the play-all's duration. Its parts are the
+  episodes, in the play-all's order, and the titles it does not contain are ignored as
+  extras; that order comes from the disc and replaces the source file name order, which is
   only an authoring artifact. Without a play-all, a title whose segment set is a strict
   superset of another candidate's is dropped as a play-all, a duplicate is dropped when its
   segment set equals a title that was already kept, and the remaining titles are numbered

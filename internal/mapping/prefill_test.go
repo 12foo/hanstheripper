@@ -15,6 +15,14 @@ func title(name string, minutes float64, segments ...string) domain.TitleInfo {
 	}
 }
 
+// angledTitle is a title with the angle MakeMKV reports for one copy of a
+// multi-angle program.
+func angledTitle(name string, minutes float64, angle int, segments ...string) domain.TitleInfo {
+	info := title(name, minutes, segments...)
+	info.Angle = angle
+	return info
+}
+
 func roles(decision Decision) map[string]string {
 	got := make(map[string]string, len(decision.Titles))
 	for _, title := range decision.Titles {
@@ -47,7 +55,7 @@ func TestPrefillMovie(t *testing.T) {
 		title("C3", 12, "3"),
 	}}
 
-	decision := Prefill(disc, domain.KindMovie, testConfig())
+	decision := Prefill(disc, domain.KindMovie, testConfig(), 0)
 
 	if decision.Kind != domain.KindMovie {
 		t.Errorf("kind = %q, want movie", decision.Kind)
@@ -69,7 +77,7 @@ func TestPrefillMovieTieGoesToTheFirstSourceName(t *testing.T) {
 		title("C2", 90, "2"),
 	}}
 
-	decision := Prefill(disc, domain.KindMovie, testConfig())
+	decision := Prefill(disc, domain.KindMovie, testConfig(), 0)
 	if got := roles(decision); got["C2"] != "main" {
 		t.Errorf("roles = %v, want C2 to be the main feature", got)
 	}
@@ -85,7 +93,7 @@ func TestPrefillTV(t *testing.T) {
 		title("C6", 135, "1", "2", "3"), // play-all of C1 and C3
 	}}
 
-	decision := Prefill(disc, domain.KindTV, testConfig())
+	decision := Prefill(disc, domain.KindTV, testConfig(), 0)
 
 	if decision.Kind != domain.KindTV {
 		t.Errorf("kind = %q, want tv", decision.Kind)
@@ -121,12 +129,70 @@ func TestPrefillTVUsesThePlayAllOrder(t *testing.T) {
 		title("EX1", 45, "7", "8"),
 	}}
 
-	got := roles(Prefill(disc, domain.KindTV, testConfig()))
+	got := roles(Prefill(disc, domain.KindTV, testConfig(), 0))
 	want := map[string]string{
 		"C2":  "episode 1",
 		"C1":  "episode 2",
 		"C9":  "ignore",
 		"EX1": "ignore",
+	}
+	for name, role := range want {
+		if got[name] != role {
+			t.Errorf("%s = %q, want %q", name, got[name], role)
+		}
+	}
+}
+
+// TestPrefillTVIgnoresTheSecondAngle covers the suggestion the operator sees
+// on a two-angle disc: the first angle becomes the episode list, in the order
+// the first angle's play-all plays it, and the other copies are extras.
+func TestPrefillTVIgnoresTheSecondAngle(t *testing.T) {
+	disc := domain.DiscInfo{Titles: []domain.TitleInfo{
+		angledTitle("C1#1", 40, 1, "1", "2", "3", "4"),
+		angledTitle("C1#2", 40, 2, "1", "2", "3", "4"),
+		angledTitle("D1#1", 20, 1, "1", "2"),
+		angledTitle("D1#2", 20, 2, "1", "2"),
+		angledTitle("D2#1", 20, 1, "3", "4"),
+		angledTitle("D2#2", 20, 2, "3", "4"),
+	}}
+
+	got := roles(Prefill(disc, domain.KindTV, testConfig(), 0))
+	want := map[string]string{
+		"D1#1": "episode 1",
+		"D2#1": "episode 2",
+		"C1#1": "ignore",
+		"C1#2": "ignore",
+		"D1#2": "ignore",
+		"D2#2": "ignore",
+	}
+	for name, role := range want {
+		if got[name] != role {
+			t.Errorf("%s = %q, want %q", name, got[name], role)
+		}
+	}
+}
+
+// TestPrefillTVUsesTheChosenAngle covers the angle switch in the review form:
+// the operator asks for the second angle and the episode list comes from that
+// copy, while the first angle's titles are suggested as ignored.
+func TestPrefillTVUsesTheChosenAngle(t *testing.T) {
+	disc := domain.DiscInfo{Titles: []domain.TitleInfo{
+		angledTitle("C1#1", 40, 1, "1", "2", "3", "4"),
+		angledTitle("C1#2", 40, 2, "1", "2", "3", "4"),
+		angledTitle("D1#1", 20, 1, "1", "2"),
+		angledTitle("D1#2", 20, 2, "1", "2"),
+		angledTitle("D2#1", 20, 1, "3", "4"),
+		angledTitle("D2#2", 20, 2, "3", "4"),
+	}}
+
+	got := roles(Prefill(disc, domain.KindTV, testConfig(), 2))
+	want := map[string]string{
+		"D1#2": "episode 1",
+		"D2#2": "episode 2",
+		"C1#1": "ignore",
+		"C1#2": "ignore",
+		"D1#1": "ignore",
+		"D2#1": "ignore",
 	}
 	for name, role := range want {
 		if got[name] != role {
@@ -145,7 +211,7 @@ func TestPrefillTVWithoutSegmentMaps(t *testing.T) {
 		title("C2", 46),
 	}}
 
-	got := roles(Prefill(disc, domain.KindTV, testConfig()))
+	got := roles(Prefill(disc, domain.KindTV, testConfig(), 0))
 	want := map[string]string{"C1": "episode 1", "C2": "episode 2", "C3": "episode 3"}
 	for name, role := range want {
 		if got[name] != role {
@@ -163,7 +229,7 @@ func TestPrefillTVMinimumLengthZeroKeepsEverything(t *testing.T) {
 		title("C2", 45, "2"),
 	}}
 
-	got := roles(Prefill(disc, domain.KindTV, cfg))
+	got := roles(Prefill(disc, domain.KindTV, cfg, 0))
 	if got["C1"] != "episode 1" || got["C2"] != "episode 2" {
 		t.Errorf("roles = %v, want both titles numbered", got)
 	}
@@ -171,7 +237,7 @@ func TestPrefillTVMinimumLengthZeroKeepsEverything(t *testing.T) {
 
 func TestPrefillEmptyDisc(t *testing.T) {
 	for _, kind := range []domain.Kind{domain.KindMovie, domain.KindTV} {
-		decision := Prefill(domain.DiscInfo{}, kind, testConfig())
+		decision := Prefill(domain.DiscInfo{}, kind, testConfig(), 0)
 		if len(decision.Titles) != 0 {
 			t.Errorf("%s: got %d titles for an empty disc", kind, len(decision.Titles))
 		}

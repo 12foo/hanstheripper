@@ -154,6 +154,57 @@ func TestParseInfoIndexMap(t *testing.T) {
 	}
 }
 
+// TestParseInfoNamesAnglesApart covers a multi-angle DVD. MakeMKV reports one
+// title per angle under the same source file id, and the source file name is
+// what every later stage keys a title on, so the parse has to tell the angles
+// apart. The angle itself is what says which copy a player shows by default.
+func TestParseInfoNamesAnglesApart(t *testing.T) {
+	info, err := ParseInfo([]string{
+		`TINFO:0,9,0,"0:24:00"`,
+		`TINFO:0,15,0,"1"`,
+		`TINFO:0,26,0,"1,2,4-6"`,
+		`TINFO:0,49,0,"D1"`,
+		`TINFO:1,9,0,"0:24:00"`,
+		`TINFO:1,15,0,"2"`,
+		`TINFO:1,26,0,"1,3,4-6"`,
+		`TINFO:1,49,0,"D1"`,
+		`TINFO:2,9,0,"0:00:05"`,
+		`TINFO:2,49,0,"A1"`,
+	})
+	if err != nil {
+		t.Fatalf("ParseInfo: %v", err)
+	}
+
+	want := []struct {
+		source string
+		angle  int
+	}{
+		{"D1#1", 1},
+		{"D1#2", 2},
+		// A name that occurs once keeps its name, so discs without angles are
+		// not renamed.
+		{"A1", 0},
+	}
+	for i, expected := range want {
+		if got := info.Titles[i].SourceFileName; got != expected.source {
+			t.Errorf("title %d source = %q, want %q", i, got, expected.source)
+		}
+		if got := info.Titles[i].Angle; got != expected.angle {
+			t.Errorf("title %d angle = %d, want %d", i, got, expected.angle)
+		}
+	}
+
+	// The names are unique now, so the rip stage can resolve the index of an
+	// angle instead of refusing the disc.
+	index, err := IndexMap(info)
+	if err != nil {
+		t.Fatalf("IndexMap: %v", err)
+	}
+	if index["D1#2"] != 1 {
+		t.Errorf("index of D1#2 = %d, want 1", index["D1#2"])
+	}
+}
+
 func TestSplitRobotLineKeepsQuotedCommas(t *testing.T) {
 	kind, fields, err := splitRobotLine(`TINFO:2,30,0,"10 chapter(s) , 3.5 GB (B1)"`)
 	if err != nil {

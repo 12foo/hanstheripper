@@ -59,12 +59,16 @@ type Warning struct {
 	Message string
 }
 
-// Movie plans a movie disc: the longest title is the main feature and every
-// other title is ignored. The plan is resolved only when the disc confirms the
-// metadata: the longest title must dominate the second longest and its
-// duration must be close to the runtime TMDB reports. Otherwise the plan is a
-// suggestion and the disc waits for the operator.
-func Movie(disc domain.DiscInfo, movie domain.Movie, cfg config.Config) (Plan, error) {
+// Movie plans a movie disc: the longest title of the chosen angle is the main
+// feature and every other title is ignored. The plan is resolved only when the
+// disc confirms the metadata: the longest title must dominate the second
+// longest and its duration must be close to the runtime TMDB reports.
+// Otherwise the plan is a suggestion and the disc waits for the operator.
+//
+// angle is the angle to plan for and zero means the first one. The plan always
+// covers every title of the disc, so the titles of the other angles come back
+// as ignored.
+func Movie(disc domain.DiscInfo, movie domain.Movie, cfg config.Config, angle int) (Plan, error) {
 	if len(disc.Titles) == 0 {
 		return Plan{}, fmt.Errorf("mapping: plan movie %q: the disc reported no titles", movie.Title)
 	}
@@ -78,8 +82,12 @@ func Movie(disc domain.DiscInfo, movie domain.Movie, cfg config.Config) (Plan, e
 	}
 
 	ordered := sortedTitles(disc.Titles)
-	main := longest(ordered)
-	mainDuration, secondDuration := durations(ordered, main)
+	// The main feature and the second longest are chosen within one angle, so
+	// a second copy of the same film neither competes with it nor defeats the
+	// dominance check. The plan still covers every title of the disc.
+	preferred := withAngle(ordered, angle)
+	main := longest(preferred)
+	mainDuration, secondDuration := durations(preferred, main)
 
 	plan := Plan{Assignments: make([]Assignment, 0, len(ordered))}
 	for _, title := range ordered {
@@ -127,7 +135,7 @@ func Movie(disc domain.DiscInfo, movie domain.Movie, cfg config.Config) (Plan, e
 // disc of equally long episodes map without a human. Otherwise the plan
 // numbers the candidates in order after the highest assigned episode and waits
 // for the operator.
-func TV(disc domain.DiscInfo, show domain.Show, season domain.Season, cfg config.Config, taken []int) (Plan, error) {
+func TV(disc domain.DiscInfo, show domain.Show, season domain.Season, cfg config.Config, angle int, taken []int) (Plan, error) {
 	if strings.TrimSpace(show.Name) == "" {
 		return Plan{}, fmt.Errorf("mapping: plan season %d: the metadata has no show name", season.Number)
 	}
@@ -156,7 +164,7 @@ func TV(disc domain.DiscInfo, show domain.Show, season domain.Season, cfg config
 		return available[i].Number < available[j].Number
 	})
 
-	candidates := episodeCandidates(disc.Titles, cfg.MinTitleSeconds)
+	candidates := episodeCandidates(disc.Titles, cfg.MinTitleSeconds, angle)
 	matched, complete := matchEpisodes(candidates, available, highest)
 
 	plan := Plan{Assignments: make([]Assignment, 0, len(disc.Titles))}
@@ -231,8 +239,10 @@ func TV(disc domain.DiscInfo, show domain.Show, season domain.Season, cfg config
 // contain are left out: they are extras, and the play-all is the disc saying
 // what an episode is. Without a play-all the titles are numbered in source
 // file name order, which is an authoring artifact and only a guess.
-func episodeCandidates(titles []domain.TitleInfo, minSeconds int) []domain.TitleInfo {
-	long := rippable(titles, minSeconds)
+//
+// angle selects the angle to number, and zero means the first one.
+func episodeCandidates(titles []domain.TitleInfo, minSeconds int, angle int) []domain.TitleInfo {
+	long := rippable(titles, minSeconds, angle)
 	if playAll, ok := findPlayAll(long); ok {
 		return playAll.Episodes
 	}

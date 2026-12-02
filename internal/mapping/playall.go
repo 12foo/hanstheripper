@@ -38,8 +38,11 @@ type PlayAll struct {
 // that no single title has, gets no answer here. The callers keep the subset
 // test for dropping such a play-all, but they have to number the titles in
 // source file name order.
+//
+// The play-all is searched among the titles of the first angle, which is the
+// angle a player shows; each angle has its own play-all in any case.
 func FindPlayAll(titles []domain.TitleInfo, minSeconds int) (PlayAll, bool) {
-	return findPlayAll(rippable(titles, minSeconds))
+	return findPlayAll(rippable(titles, minSeconds, 0))
 }
 
 // findPlayAll looks for a play-all among the titles that are already filtered
@@ -204,15 +207,15 @@ func hasPrefix(sequence, prefix []string) bool {
 	return true
 }
 
-// rippable returns the titles long enough to be an episode or a main feature,
-// in source file name order.
-func rippable(titles []domain.TitleInfo, minSeconds int) []domain.TitleInfo {
+// rippable returns the titles that can be an episode or a main feature, in
+// source file name order: long enough, and part of the chosen angle.
+func rippable(titles []domain.TitleInfo, minSeconds int, angle int) []domain.TitleInfo {
 	minimum := int64(0)
 	if minSeconds > 0 {
 		minimum = int64(minSeconds) * 1000
 	}
 
-	ordered := sortedTitles(titles)
+	ordered := sortedTitles(withAngle(titles, angle))
 	long := make([]domain.TitleInfo, 0, len(ordered))
 	for _, title := range ordered {
 		if title.Duration.Milliseconds() < minimum {

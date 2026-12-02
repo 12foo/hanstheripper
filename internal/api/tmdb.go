@@ -31,6 +31,9 @@ type tmdbLookupRequest struct {
 	Kind   string `json:"kind"`
 	TMDBID int    `json:"tmdb_id"`
 	Season int    `json:"season"`
+	// Angle selects which angle of a multi-angle disc to map. Zero means the
+	// first one, which is the angle a player shows.
+	Angle int `json:"angle"`
 }
 
 // tmdbLookupMatch is the selected metadata that may be stored with the next
@@ -203,6 +206,11 @@ func (s *server) lookupDiscTMDB(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 
 	info := discInfoFrom(*disc, titles)
+	angle, angleErr := checkAngle(body.Angle, info.Titles)
+	if angleErr != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": angleErr.Error()})
+		return
+	}
 	cfg := s.currentConfig()
 
 	var (
@@ -223,7 +231,7 @@ func (s *server) lookupDiscTMDB(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		title, year = movie.Title, movie.Year
-		plan, err = mapping.Movie(info, movie, cfg)
+		plan, err = mapping.Movie(info, movie, cfg, angle)
 		if err == nil {
 			encoded, _ := json.Marshal(movie)
 			match = tmdbLookupMatch{Kind: kind, TMDBID: movie.TMDBID, TMDBJSON: string(encoded)}
@@ -253,7 +261,7 @@ func (s *server) lookupDiscTMDB(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": assignedErr.Error()})
 			return
 		}
-		plan, err = mapping.TV(info, show, episodes, cfg, assigned)
+		plan, err = mapping.TV(info, show, episodes, cfg, angle, assigned)
 		if err == nil {
 			encoded, _ := json.Marshal(map[string]any{"show": show, "season": season})
 			match = tmdbLookupMatch{

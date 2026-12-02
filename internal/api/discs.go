@@ -61,6 +61,10 @@ type titleData struct {
 	OutPath        string      `json:"out_path,omitempty"`
 	PublishedPath  string      `json:"published_path,omitempty"`
 	Tracks         []trackData `json:"tracks"`
+	// Angle is the angle of a multi-angle DVD program, counting from one,
+	// and absent for a title that has none. The form shows it so that the
+	// operator can tell two copies of one episode apart.
+	Angle int `json:"angle,omitempty"`
 }
 
 type trackData struct {
@@ -136,6 +140,7 @@ func titleToData(title domain.Title, cfg config.Config) titleData {
 	if title.Info != nil {
 		data.Chapters = title.Info.Chapters
 		data.SegmentMap = title.Info.SegmentMap
+		data.Angle = title.Info.Angle
 		kept, _ := keptStreams(title, cfg)
 		for i, track := range title.Info.Tracks {
 			data.Tracks = append(data.Tracks, trackData{

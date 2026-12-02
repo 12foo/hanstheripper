@@ -132,6 +132,45 @@ func movieBody(main string, ignore ...string) map[string]any {
 	return body
 }
 
+// TestGetMappingSuggestionsForOneAngle covers a multi-angle disc. The form asks
+// for one angle and gets suggestions for that angle, and an angle the disc does
+// not have is refused instead of silently mapping another copy of the program.
+func TestGetMappingSuggestionsForOneAngle(t *testing.T) {
+	handler, db, _ := mappingTestServer(t)
+	id := strings.Repeat("ab", 32)
+	saveScanWithTitles(t, db, id, []domain.Title{
+		{SourceFileName: "D1#1", Duration: 45 * time.Minute, SizeBytes: 1000, Info: &domain.TitleInfo{
+			Index: 0, SourceFileName: "D1#1", Duration: 45 * time.Minute,
+			Angle: 1, SegmentMap: []string{"1", "2"},
+		}},
+		{SourceFileName: "D1#2", Duration: 45 * time.Minute, SizeBytes: 1001, Info: &domain.TitleInfo{
+			Index: 1, SourceFileName: "D1#2", Duration: 45 * time.Minute,
+			Angle: 2, SegmentMap: []string{"1", "3"},
+		}},
+	})
+
+	rec, body := do(t, handler, http.MethodGet, "/api/discs/"+id+"/mapping?angle=2", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, body)
+	}
+	var suggestions suggestionData
+	if err := json.Unmarshal(rec.Body.Bytes(), &suggestions); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	assertDecision(t, suggestions.Movie, "D1#2", "main", 0)
+	assertDecision(t, suggestions.Movie, "D1#1", "ignore", 0)
+	assertDecision(t, suggestions.TV, "D1#2", "episode", 1)
+	assertDecision(t, suggestions.TV, "D1#1", "ignore", 0)
+
+	rec, body = do(t, handler, http.MethodGet, "/api/discs/"+id+"/mapping?angle=9", nil)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, body = %s, want the unknown angle refused", rec.Code, body)
+	}
+	if message, _ := body["error"].(string); !strings.Contains(message, "angle") {
+		t.Errorf("error = %q, want it to name the angle", message)
+	}
+}
+
 func TestGetMappingSuggestions(t *testing.T) {
 	handler, db, _ := mappingTestServer(t)
 	germanDisc(t, db)

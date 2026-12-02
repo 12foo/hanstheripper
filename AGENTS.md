@@ -96,7 +96,12 @@ are excluded, so a second disc continues the set. A disc whose label carries no 
 continues the season of the most recently seen disc of the show. A play-all is a title whose
 segments are the concatenation of the segments of other rippable titles and whose duration is
 the sum of theirs; it supplies the episode order, and it makes the disc a television disc, so
-the show is searched before the movie even without a season marker. A show and its season are
+the show is searched before the movie even without a season marker. A multi-angle DVD reports
+one title per angle of a program, all under the same source name, so the parse appends the
+angle (`C1#1`, `C1#2`). The review form maps one angle for the whole disc, showing that
+angle's titles and offering a switch when the disc has more than one; it starts on the angle
+of the stored decision, and the automatic lookup uses the first angle, which is the copy a
+player shows. A show and its season are
 stored only when a mapping is written, so a later disc of the same season reuses the episode
 list and continues the numbering. A show
 and its seasons are removed when the last disc that refers to them is deleted or falls out

@@ -37,7 +37,11 @@ import (
 // continues the numbering from the episode list and the episodes already
 // assigned to the show and season, which is why the form shows the numbers
 // rather than applying them silently.
-func Prefill(disc domain.DiscInfo, kind domain.Kind, cfg config.Config) Decision {
+//
+// angle is the angle of a multi-angle disc to suggest for, and zero means the
+// first one, which is the angle a player shows. Every title of the disc gets a
+// decision; the titles of the other angles are suggested as ignored.
+func Prefill(disc domain.DiscInfo, kind domain.Kind, cfg config.Config, angle int) Decision {
 	decision := Decision{Kind: kind}
 	if kind == domain.KindTV {
 		decision.Season = 1
@@ -48,7 +52,7 @@ func Prefill(disc domain.DiscInfo, kind domain.Kind, cfg config.Config) Decision
 
 	switch kind {
 	case domain.KindMovie:
-		main := longest(ordered)
+		main := longest(withAngle(ordered, angle))
 		for _, title := range ordered {
 			role := domain.RoleIgnore
 			if title.SourceFileName == main {
@@ -61,7 +65,7 @@ func Prefill(disc domain.DiscInfo, kind domain.Kind, cfg config.Config) Decision
 		}
 
 	case domain.KindTV:
-		episodes := assignEpisodes(ordered, cfg.MinTitleSeconds)
+		episodes := assignEpisodes(ordered, cfg.MinTitleSeconds, angle)
 		for _, title := range ordered {
 			number := episodes[title.SourceFileName]
 			role := domain.RoleIgnore
@@ -79,11 +83,51 @@ func Prefill(disc domain.DiscInfo, kind domain.Kind, cfg config.Config) Decision
 	return decision
 }
 
+// withAngle returns the titles that belong to one angle: the titles of that
+// angle and the titles that report no angle at all, which are the single-angle
+// programs of the same disc. angle zero means the first angle, because that is
+// the one a player shows unless someone presses the angle button.
+//
+// MakeMKV reports every angle of a multi-angle title as its own title, and the
+// other angles are the same program with a different angle cell. Suggesting
+// them all would map every episode twice, so a suggestion covers one angle.
+func withAngle(titles []domain.TitleInfo, angle int) []domain.TitleInfo {
+	if angle <= 0 {
+		angle = 1
+	}
+
+	kept := make([]domain.TitleInfo, 0, len(titles))
+	for _, title := range titles {
+		if title.Angle != 0 && title.Angle != angle {
+			continue
+		}
+		kept = append(kept, title)
+	}
+	return kept
+}
+
+// Angles returns the distinct angles the disc reports, in ascending order, and
+// is empty for a disc that reports none. The review form offers a switch only
+// when there is more than one.
+func Angles(titles []domain.TitleInfo) []int {
+	seen := make(map[int]bool, len(titles))
+	angles := make([]int, 0, len(titles))
+	for _, title := range titles {
+		if title.Angle < 1 || seen[title.Angle] {
+			continue
+		}
+		seen[title.Angle] = true
+		angles = append(angles, title.Angle)
+	}
+	sort.Ints(angles)
+	return angles
+}
+
 // assignEpisodes returns the episode number for every title that should become
 // one, keyed by source file name. Titles that are not in the map are suggested
 // as ignored.
-func assignEpisodes(titles []domain.TitleInfo, minSeconds int) map[string]int {
-	kept := episodeCandidates(titles, minSeconds)
+func assignEpisodes(titles []domain.TitleInfo, minSeconds int, angle int) map[string]int {
+	kept := episodeCandidates(titles, minSeconds, angle)
 
 	numbers := make(map[string]int, len(kept))
 	for i, title := range kept {

@@ -103,7 +103,30 @@ func ParseInfo(lines []string) (domain.DiscInfo, error) {
 	for _, index := range order {
 		info.Titles = append(info.Titles, *titles[index])
 	}
+	disambiguateAngles(info.Titles)
 	return info, nil
+}
+
+// disambiguateAngles makes the source file name of a program's angles unique.
+// MakeMKV reports every angle of a multi-angle title as its own title, all
+// under the same source file id, and keeps the angle only in the output file
+// name, which shifts when the minimum title length changes. The source file
+// name is the identifier the rest of the pipeline keys a title on, so the
+// angle is appended: "C1#1", "C1#2". A name that occurs once keeps its name,
+// so discs without angles are not renamed. A repeated name without an angle
+// stays a duplicate, and makemkv.IndexMap then refuses to rip the disc instead
+// of guessing which copy is meant.
+func disambiguateAngles(titles []domain.TitleInfo) {
+	counts := make(map[string]int, len(titles))
+	for _, title := range titles {
+		counts[title.SourceFileName]++
+	}
+	for i := range titles {
+		if counts[titles[i].SourceFileName] < 2 || titles[i].Angle < 1 {
+			continue
+		}
+		titles[i].SourceFileName = titles[i].SourceFileName + "#" + strconv.Itoa(titles[i].Angle)
+	}
 }
 
 // TINFO codes, as makemkvcon reports them. The code numbers are MakeMKV's
@@ -114,6 +137,7 @@ const (
 	tinfoChapterCount   = 8
 	tinfoDuration       = 9
 	tinfoSizeBytes      = 11
+	tinfoAngle          = 15
 	tinfoSourceFileName = 16
 	tinfoSegmentMap     = 26
 	tinfoOutputFileName = 27
@@ -139,6 +163,10 @@ func applyTitleInfo(title *domain.TitleInfo, code int, value string) {
 	case tinfoChapterCount:
 		if chapters, err := strconv.Atoi(value); err == nil {
 			title.Chapters = chapters
+		}
+	case tinfoAngle:
+		if angle, err := strconv.Atoi(value); err == nil {
+			title.Angle = angle
 		}
 	case tinfoDuration:
 		if duration, err := parseRobotDuration(value); err == nil {

@@ -24,7 +24,7 @@ func TestMoviePlanConfirmsTheMainFeature(t *testing.T) {
 	}}
 	movie := domain.Movie{TMDBID: 603, Title: "The Matrix", Year: 1999, Runtime: 121 * time.Minute}
 
-	plan, err := Movie(disc, movie, planConfig())
+	plan, err := Movie(disc, movie, planConfig(), 0)
 	if err != nil {
 		t.Fatalf("Movie: %v", err)
 	}
@@ -52,7 +52,7 @@ func TestMoviePlanWaitsWhenTheRuntimeDoesNotFit(t *testing.T) {
 	}}
 	movie := domain.Movie{TMDBID: 1, Title: "Something Else", Year: 1999, Runtime: 90 * time.Minute}
 
-	plan, err := Movie(disc, movie, planConfig())
+	plan, err := Movie(disc, movie, planConfig(), 0)
 	if err != nil {
 		t.Fatalf("Movie: %v", err)
 	}
@@ -71,7 +71,7 @@ func TestMoviePlanWaitsWhenNoTitleDominates(t *testing.T) {
 	}}
 	movie := domain.Movie{TMDBID: 1, Title: "A Film", Year: 1999, Runtime: 120 * time.Minute}
 
-	plan, err := Movie(disc, movie, planConfig())
+	plan, err := Movie(disc, movie, planConfig(), 0)
 	if err != nil {
 		t.Fatalf("Movie: %v", err)
 	}
@@ -94,7 +94,7 @@ func TestTVPlanMapsEpisodesByRuntime(t *testing.T) {
 		{Number: 2, Title: "Second", Runtime: 44 * time.Minute},
 	}}
 
-	plan, err := TV(disc, show, season, planConfig(), nil)
+	plan, err := TV(disc, show, season, planConfig(), 0, nil)
 	if err != nil {
 		t.Fatalf("TV: %v", err)
 	}
@@ -131,7 +131,7 @@ func TestTVPlanFallsBackToContinuingNumbers(t *testing.T) {
 		{Number: 2, Title: "Second", Runtime: 44 * time.Minute},
 	}}
 
-	plan, err := TV(disc, show, season, planConfig(), []int{1, 2, 3, 4, 5})
+	plan, err := TV(disc, show, season, planConfig(), 0, []int{1, 2, 3, 4, 5})
 	if err != nil {
 		t.Fatalf("TV: %v", err)
 	}
@@ -161,7 +161,7 @@ func TestTVPlanConfirmsEquallyLongEpisodesInOrder(t *testing.T) {
 		{Number: 2, Title: "Two", Runtime: 55 * time.Minute},
 	}}
 
-	plan, err := TV(disc, show, season, planConfig(), nil)
+	plan, err := TV(disc, show, season, planConfig(), 0, nil)
 	if err != nil {
 		t.Fatalf("TV: %v", err)
 	}
@@ -180,6 +180,114 @@ func TestTVPlanConfirmsEquallyLongEpisodesInOrder(t *testing.T) {
 	}
 }
 
+// TestTVPlanIgnoresTheSecondAngle covers a two-angle disc: every episode
+// exists twice, and only the first angle is the copy a player shows. The plan
+// maps the first angle and leaves the second as an ignored extra instead of
+// numbering it as a second copy of the same episode.
+func TestTVPlanIgnoresTheSecondAngle(t *testing.T) {
+	disc := domain.DiscInfo{Titles: []domain.TitleInfo{
+		{SourceFileName: "D1#1", Angle: 1, Duration: 45 * time.Minute, SegmentMap: []string{"1", "2"}},
+		{SourceFileName: "D1#2", Angle: 2, Duration: 45 * time.Minute, SegmentMap: []string{"1", "3"}},
+		{SourceFileName: "D2#1", Angle: 1, Duration: 44 * time.Minute, SegmentMap: []string{"4", "5"}},
+		{SourceFileName: "D2#2", Angle: 2, Duration: 44 * time.Minute, SegmentMap: []string{"4", "6"}},
+	}}
+	show := domain.Show{TMDBID: 1, Name: "A Show", Year: 2011}
+	season := domain.Season{Number: 1, Episodes: []domain.Episode{
+		{Number: 1, Title: "Pilot", Runtime: 45 * time.Minute},
+		{Number: 2, Title: "Second", Runtime: 44 * time.Minute},
+	}}
+
+	plan, err := TV(disc, show, season, planConfig(), 0, nil)
+	if err != nil {
+		t.Fatalf("TV: %v", err)
+	}
+	if plan.Reason != domain.ReasonNone {
+		t.Fatalf("reason = %q, notes = %v", plan.Reason, plan.Notes)
+	}
+
+	byName := map[string]Assignment{}
+	for _, assignment := range plan.Assignments {
+		byName[assignment.SourceFileName] = assignment
+	}
+	if len(byName) != 4 {
+		t.Errorf("the plan covers %d of 4 titles", len(byName))
+	}
+	if got := byName["D1#1"]; got.Episode != 1 || got.EpisodeTitle != "Pilot" {
+		t.Errorf("D1#1 = %+v, want episode 1", got)
+	}
+	if got := byName["D2#1"]; got.Episode != 2 || got.EpisodeTitle != "Second" {
+		t.Errorf("D2#1 = %+v, want episode 2", got)
+	}
+	for _, name := range []string{"D1#2", "D2#2"} {
+		if got := byName[name]; got.Role != domain.RoleIgnore {
+			t.Errorf("%s = %+v, want it ignored", name, got)
+		}
+	}
+}
+
+// TestMoviePlanCountsOnlyTheFirstAngle covers a film that a disc carries once
+// per angle. The second angle is the same film, so it must not take the place
+// of the second longest title and defeat the dominance check.
+func TestMoviePlanCountsOnlyTheFirstAngle(t *testing.T) {
+	disc := domain.DiscInfo{Titles: []domain.TitleInfo{
+		{SourceFileName: "M#1", Angle: 1, Duration: 120 * time.Minute},
+		{SourceFileName: "M#2", Angle: 2, Duration: 120 * time.Minute},
+		{SourceFileName: "A1", Duration: 5 * time.Minute},
+	}}
+	movie := domain.Movie{TMDBID: 603, Title: "The Matrix", Year: 1999, Runtime: 120 * time.Minute}
+
+	plan, err := Movie(disc, movie, planConfig(), 0)
+	if err != nil {
+		t.Fatalf("Movie: %v", err)
+	}
+	if plan.Reason != domain.ReasonNone {
+		t.Fatalf("reason = %q, notes = %v", plan.Reason, plan.Notes)
+	}
+
+	byName := map[string]Assignment{}
+	for _, assignment := range plan.Assignments {
+		byName[assignment.SourceFileName] = assignment
+	}
+	if len(byName) != 3 {
+		t.Errorf("the plan covers %d of 3 titles", len(byName))
+	}
+	if got := byName["M#1"]; got.Role != domain.RoleMain {
+		t.Errorf("M#1 = %+v, want the main feature", got)
+	}
+	if got := byName["M#2"]; got.Role != domain.RoleIgnore {
+		t.Errorf("M#2 = %+v, want it ignored", got)
+	}
+}
+
+// TestMoviePlanUsesTheChosenAngle covers the angle switch for a film: the main
+// feature is the copy of the chosen angle.
+func TestMoviePlanUsesTheChosenAngle(t *testing.T) {
+	disc := domain.DiscInfo{Titles: []domain.TitleInfo{
+		{SourceFileName: "M#1", Angle: 1, Duration: 120 * time.Minute},
+		{SourceFileName: "M#2", Angle: 2, Duration: 120 * time.Minute},
+	}}
+	movie := domain.Movie{TMDBID: 603, Title: "The Matrix", Year: 1999, Runtime: 120 * time.Minute}
+
+	plan, err := Movie(disc, movie, planConfig(), 2)
+	if err != nil {
+		t.Fatalf("Movie: %v", err)
+	}
+	if plan.Reason != domain.ReasonNone {
+		t.Fatalf("reason = %q, notes = %v", plan.Reason, plan.Notes)
+	}
+
+	byName := map[string]Assignment{}
+	for _, assignment := range plan.Assignments {
+		byName[assignment.SourceFileName] = assignment
+	}
+	if got := byName["M#2"]; got.Role != domain.RoleMain {
+		t.Errorf("M#2 = %+v, want the main feature", got)
+	}
+	if got := byName["M#1"]; got.Role != domain.RoleIgnore {
+		t.Errorf("M#1 = %+v, want it ignored", got)
+	}
+}
+
 // TestTVPlanContinuesAfterTheEpisodesOfAnotherDisc covers the second disc of a
 // season: it continues after the episodes the first disc assigned instead of
 // mapping onto them again.
@@ -195,7 +303,7 @@ func TestTVPlanContinuesAfterTheEpisodesOfAnotherDisc(t *testing.T) {
 	}
 	season := domain.Season{Number: 1, Episodes: episodes}
 
-	plan, err := TV(disc, show, season, planConfig(), []int{1, 2})
+	plan, err := TV(disc, show, season, planConfig(), 0, []int{1, 2})
 	if err != nil {
 		t.Fatalf("TV: %v", err)
 	}
@@ -227,7 +335,7 @@ func TestTVPlanDoesNotReuseEpisodesOfAnotherDisc(t *testing.T) {
 		{Number: 2, Runtime: 45 * time.Minute},
 	}}
 
-	plan, err := TV(disc, show, season, planConfig(), []int{1, 2})
+	plan, err := TV(disc, show, season, planConfig(), 0, []int{1, 2})
 	if err != nil {
 		t.Fatalf("TV: %v", err)
 	}
@@ -261,7 +369,7 @@ func TestTVPlanWaitsWhenNoWindowContinuesTheSeason(t *testing.T) {
 
 	// Episode 6 is taken by another disc, so the next episode is 7, which the
 	// season does not have.
-	plan, err := TV(disc, show, season, planConfig(), []int{6})
+	plan, err := TV(disc, show, season, planConfig(), 0, []int{6})
 	if err != nil {
 		t.Fatalf("TV: %v", err)
 	}
@@ -286,7 +394,7 @@ func TestTVPlanFallsBackToTheClosestEpisodes(t *testing.T) {
 		{Number: 5, Title: "Five", Runtime: 60 * time.Minute},
 	}}
 
-	plan, err := TV(disc, show, season, planConfig(), nil)
+	plan, err := TV(disc, show, season, planConfig(), 0, nil)
 	if err != nil {
 		t.Fatalf("TV: %v", err)
 	}

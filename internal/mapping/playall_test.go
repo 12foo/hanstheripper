@@ -145,6 +145,31 @@ func TestFindPlayAllIgnoresShortTitles(t *testing.T) {
 	}
 }
 
+// A two-angle disc carries every program twice. Only the first angle is what
+// a player shows, so the play-all of the first angle has to win even though
+// the second angle tiles just as well.
+func TestFindPlayAllIgnoresTheSecondAngle(t *testing.T) {
+	disc := domain.DiscInfo{Titles: []domain.TitleInfo{
+		angledTitle("C1#1", 40, 1, "1", "2", "3", "4"),
+		angledTitle("C1#2", 40, 2, "1", "2", "3", "4"),
+		angledTitle("D1#1", 20, 1, "1", "2"),
+		angledTitle("D1#2", 20, 2, "1", "2"),
+		angledTitle("D2#1", 20, 1, "3", "4"),
+		angledTitle("D2#2", 20, 2, "3", "4"),
+	}}
+
+	playAll, ok := FindPlayAll(disc.Titles, 600)
+	if !ok {
+		t.Fatal("the play-all was not found")
+	}
+	if playAll.SourceFileName != "C1#1" {
+		t.Errorf("play-all = %q, want the first angle C1#1", playAll.SourceFileName)
+	}
+	if want := []string{"D1#1", "D2#1"}; !slices.Equal(names(playAll), want) {
+		t.Errorf("episodes = %v, want %v", names(playAll), want)
+	}
+}
+
 func TestFindPlayAllWithoutSegmentMaps(t *testing.T) {
 	disc := domain.DiscInfo{Titles: []domain.TitleInfo{
 		title("C1", 20),

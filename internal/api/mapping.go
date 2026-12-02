@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 
 	"hanstheripper/internal/config"
@@ -114,15 +115,65 @@ func (s *server) getDiscMapping(w http.ResponseWriter, r *http.Request) {
 
 	info := discInfoFrom(*disc, titles)
 	cfg := s.currentConfig()
+	angle, err := checkAngle(queryAngle(r), info.Titles)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
 	suggestions := suggestionData{
-		Movie:           decisionToData(mapping.Prefill(info, domain.KindMovie, cfg)),
-		TV:              decisionToData(mapping.Prefill(info, domain.KindTV, cfg)),
+		Movie:           decisionToData(mapping.Prefill(info, domain.KindMovie, cfg, angle)),
+		TV:              decisionToData(mapping.Prefill(info, domain.KindTV, cfg, angle)),
 		MinTitleSeconds: cfg.MinTitleSeconds,
 	}
 	if current, ok := storedDecision(*disc, titles); ok {
 		suggestions.Current = &current
 	}
 	writeJSON(w, http.StatusOK, suggestions)
+}
+
+// queryAngle is the angle the review form asked its suggestions for. A missing
+// parameter means zero, which stands for the first angle.
+func queryAngle(r *http.Request) int {
+	raw := strings.TrimSpace(r.URL.Query().Get("angle"))
+	if raw == "" {
+		return 0
+	}
+	angle, err := strconv.Atoi(raw)
+	if err != nil {
+		// An unreadable value is reported as an angle the disc does not have.
+		return -1
+	}
+	return angle
+}
+
+// checkAngle turns the angle a request asked for into the angle to map and
+// rejects one the disc does not have. Zero means the first angle, which is the
+// angle a player shows. A disc that reports no angle has exactly one.
+func checkAngle(requested int, titles []domain.TitleInfo) (int, error) {
+	if requested < 0 {
+		return 0, fmt.Errorf("angle must be a positive number, got %d", requested)
+	}
+	if requested == 0 {
+		requested = 1
+	}
+
+	angles := mapping.Angles(titles)
+	if len(angles) == 0 {
+		if requested != 1 {
+			return 0, fmt.Errorf("the disc has no angle %d", requested)
+		}
+		return 1, nil
+	}
+	for _, known := range angles {
+		if known == requested {
+			return requested, nil
+		}
+	}
+	names := make([]string, 0, len(angles))
+	for _, known := range angles {
+		names = append(names, strconv.Itoa(known))
+	}
+	return 0, fmt.Errorf("the disc has no angle %d, it has %s", requested, strings.Join(names, ", "))
 }
 
 // putDiscMapping applies the operator's mapping to one disc.

@@ -115,14 +115,42 @@ function toPayload(decision) {
   };
 }
 
+// discAngles lists the angles the disc reports, in ascending order, and is
+// empty for a disc that has none. Only a multi-angle DVD reports angles.
+function discAngles(disc) {
+  const angles = new Set();
+  for (const title of disc.titles || []) {
+    if (title.angle > 0) angles.add(title.angle);
+  }
+  return [...angles].sort((left, right) => left - right);
+}
+
+// defaultAngle is the angle the form starts on. A disc that was mapped before
+// starts on the angle that was mapped, so reopening it shows the copy that was
+// chosen; otherwise it is the first angle, which is the one a player shows.
+function defaultAngle(disc) {
+  const titles = disc.titles || [];
+  const mapped = titles.find(
+    (title) => title.angle > 0 && (title.role === 'main' || title.role === 'episode'),
+  );
+  if (mapped) return mapped.angle;
+
+  const angles = discAngles(disc);
+  return angles.length > 0 ? angles[0] : 1;
+}
+
 function toggle(disc) {
   if (state.editor && state.editor.discId === disc.id) {
     state.editor = null;
     return;
   }
 
+  const angle = defaultAngle(disc);
   state.editor = {
     discId: disc.id,
+    angle,
+    angles: discAngles(disc),
+    angleLoading: false,
     loading: true,
     saving: false,
     error: null,
@@ -144,7 +172,7 @@ function toggle(disc) {
   };
 
   api
-    .getDiscMapping(disc.id)
+    .getDiscMapping(disc.id, angle)
     .then((suggestions) => {
       const editor = state.editor;
       if (!editor || editor.discId !== disc.id) return;
@@ -173,6 +201,45 @@ function setKind(kind) {
   if (!editor.suggestions) return;
   editor.lookup.picked = null;
   editor.decision = toForm(editor.suggestions[kind === 'tv' ? 'tv' : 'movie']);
+}
+
+// setAngle changes which angle the form maps. The disc is ripped with one
+// angle throughout, so the whole title decision is taken from the server's
+// suggestion for the new angle; what the disc is called and which season it
+// belongs to stay, because the angle does not change that.
+function setAngle(angle) {
+  const editor = state.editor;
+  if (!editor || !editor.suggestions || angle === editor.angle || editor.angleLoading) return;
+
+  editor.angle = angle;
+  editor.angleLoading = true;
+  editor.error = null;
+  editor.problems = [];
+
+  api
+    .getDiscMapping(editor.discId, angle)
+    .then((suggestions) => {
+      if (!state.editor || state.editor.discId !== editor.discId) return;
+      editor.suggestions = suggestions;
+
+      const previous = editor.decision;
+      const next = toForm(suggestions[previous.kind === 'tv' ? 'tv' : 'movie']);
+      next.title = previous.title;
+      next.year = previous.year;
+      next.season = previous.season;
+      editor.decision = next;
+
+      // A picked TMDB result carries the episode numbers and titles, so it has
+      // to be applied to the new angle instead of the plain prefill.
+      if (editor.lookup.picked) pickTMDB(editor.lookup.picked);
+    })
+    .catch((error) => {
+      if (state.editor && state.editor.discId === editor.discId) editor.error = error;
+    })
+    .finally(() => {
+      if (state.editor && state.editor.discId === editor.discId) editor.angleLoading = false;
+      m.redraw();
+    });
 }
 
 // relookupSeason asks the server again what a picked series maps to for the
@@ -258,6 +325,7 @@ function pickTMDB(result) {
       kind: result.kind,
       tmdb_id: result.tmdb_id,
       season: editor.decision.season || 1,
+      angle: editor.angle,
     })
     .then((response) => {
       if (!state.editor || state.editor.discId !== editor.discId) return;
@@ -308,9 +376,11 @@ function save() {
 const nextYear = () => new Date().getFullYear() + 1;
 
 // splitTitles divides the decisions into the titles the operator maps and the
-// ones the disc will not rip. The threshold is the server's min_title_seconds,
-// so the split agrees with what the prefill ignored. A title that already has
-// a role is never folded away: a stored decision must not hide behind a fold.
+// ones the disc will not rip. Titles of another angle are left out entirely:
+// the disc is ripped with one angle, so a second copy of a program is not a
+// separate decision. The threshold is the server's min_title_seconds, so the
+// split agrees with what the prefill ignored. A title that already has a role
+// is never folded away: a stored decision must not hide behind a fold.
 function splitTitles(editor, decision) {
   const minSeconds = (editor.suggestions && editor.suggestions.min_title_seconds) || 0;
   const minimum = minSeconds * 1000;
@@ -318,6 +388,12 @@ function splitTitles(editor, decision) {
   const rows = [];
   const folded = [];
   decision.titles.forEach((title, index) => {
+    const angle = titleAngle(title.source_file_name);
+    // Another angle is hidden only while it is ignored. A title that a stored
+    // decision already produced stays visible, so a mapping that mixes angles
+    // is shown instead of hidden.
+    if (angle > 0 && angle !== editor.angle && title.role === 'ignore') return;
+
     const row = { title, index };
     const duration = titleDuration(title.source_file_name) || 0;
     if (title.role !== 'ignore' || duration >= minimum) rows.push(row);
@@ -427,6 +503,9 @@ function titleFact(sourceName) {
 
 const titleDuration = (sourceName) => (titleFact(sourceName) || {}).duration_ms;
 const titleTracks = (sourceName) => (titleFact(sourceName) || {}).tracks;
+// titleAngle is the angle the disc reports for a title, or zero for a title
+// that has none. Only a multi-angle DVD reports angles.
+const titleAngle = (sourceName) => (titleFact(sourceName) || {}).angle || 0;
 
 // lookupView is the fallback for a disc the automatic lookup left in review.
 // A search result only fills the form; it is saved when the operator saves
@@ -588,6 +667,29 @@ function editorView() {
               },
             }),
           ])
+        : null,
+      editor.angles.length > 1
+        ? m(
+            Field,
+            {
+              id: 'mapping-angle',
+              label: t('review.field.angle'),
+              hint: t('review.field.angleHint'),
+            },
+            [
+              m(Select, {
+                id: 'mapping-angle',
+                label: t('review.field.angle'),
+                value: String(editor.angle),
+                disabled: editor.angleLoading,
+                options: editor.angles.map((angle) => ({
+                  value: String(angle),
+                  label: t(angle === 1 ? 'review.angle.default' : 'review.angle.value', { angle }),
+                })),
+                onchange: (value) => setAngle(Number(value)),
+              }),
+            ],
+          )
         : null,
     ]),
 

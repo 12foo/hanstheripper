@@ -236,7 +236,9 @@ func (w *analyzer) tryMovie(ctx context.Context, disc domain.Disc, info domain.D
 				continue
 			}
 
-			plan, err := mapping.Movie(info, movie, cfg)
+			// The automatic lookup maps the first angle, which is the one a
+			// player shows. Choosing another angle is the operator's call.
+			plan, err := mapping.Movie(info, movie, cfg, 0)
 			if err != nil {
 				w.app.log.Warn("movie mapping failed", "disc", disc.ID, "tmdb_id", movie.TMDBID, "error", err)
 				logMetadata(logFile, "metadata: movie %d does not fit: %v", movie.TMDBID, err)
@@ -359,7 +361,7 @@ func (w *analyzer) tryShow(ctx context.Context, disc domain.Disc, info domain.Di
 			w.app.log.Warn("could not read assigned episodes", "disc", disc.ID, "error", err)
 		}
 
-		plan, err := mapping.TV(info, show, season, cfg, taken)
+		plan, err := mapping.TV(info, show, season, cfg, 0, taken)
 		if err != nil {
 			w.app.log.Warn("television mapping failed", "disc", disc.ID, "tmdb_id", hit.TMDBID, "error", err)
 			logMetadata(logFile, "metadata: show %d does not fit: %v", hit.TMDBID, err)

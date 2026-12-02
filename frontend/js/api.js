@@ -86,9 +86,11 @@ export const api = {
   },
   // getDiscMapping returns the suggestions the review form starts from: a
   // prefill for a movie and one for a television disc, plus the mapping that
-  // is already stored for the disc when there is one.
-  getDiscMapping(id) {
-    return request('GET', `/api/discs/${encodeURIComponent(id)}/mapping`);
+  // is already stored for the disc when there is one. The angle selects which
+  // copy of a multi-angle disc to suggest for; zero means the first one.
+  getDiscMapping(id, angle) {
+    const query = angle ? `?angle=${encodeURIComponent(angle)}` : '';
+    return request('GET', `/api/discs/${encodeURIComponent(id)}/mapping${query}`);
   },
   // searchTMDB looks up movie and show names. The results are not stored; they
   // only live in the form until a mapping is saved.

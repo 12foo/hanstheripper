@@ -61,6 +61,7 @@ func saveTestDisc(t *testing.T, db *store.DB, logPath string) domain.Disc {
 			Info: &domain.TitleInfo{
 				Chapters:   5,
 				SegmentMap: []string{"1-5"},
+				Angle:      1,
 				Tracks: []domain.Track{
 					{Kind: domain.TrackVideo, Codec: "V_MPEG2"},
 					{Kind: domain.TrackAudio, Codec: "A_AC3", Language: "ger", Channels: 2, Default: true},
@@ -122,6 +123,10 @@ func TestListDiscsReturnsTitles(t *testing.T) {
 	}
 	if title["role"] != "unknown" {
 		t.Errorf("role = %v", title["role"])
+	}
+	// The review form shows the angle, so it travels with the title list.
+	if title["angle"].(float64) != 1 {
+		t.Errorf("angle = %v, want 1", title["angle"])
 	}
 
 	tracks := title["tracks"].([]any)

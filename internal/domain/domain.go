@@ -169,6 +169,11 @@ type TitleInfo struct {
 	// SourceFileName is the playlist name on Blu-ray or the PGC identifier on
 	// DVD. It is stable for the same disc.
 	SourceFileName string
+	// Angle is the angle MakeMKV reports for this title, counting from one,
+	// or zero when the title is not part of a multi-angle program. MakeMKV
+	// reports one title per angle under the same source file name, so the
+	// parse appends the angle of a repeated name to keep it unique.
+	Angle int
 	// Name is MakeMKV's title name, which is often empty or generic.
 	Name      string
 	Duration  time.Duration

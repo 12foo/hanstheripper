@@ -641,6 +641,12 @@ writes nothing until the editor saves. Default paths live beside the executable:
 The file can be placed elsewhere with `-config`, which is what a system service does. A
 `-device` flag overrides `device` for one run.
 
+Log verbosity is not part of the file. A `-log-level` flag on `serve` takes `debug`, `info`,
+`warn`, or `error` and defaults to `info`; an unrecognised value stops the server at startup
+instead of falling back, so a typo in a unit file is visible. The flag is a separate input
+because a service wants the level fixed at start and the configuration editor has no reason
+to change it while the process runs.
+
 The interface can read and write the file. Saving validates the whole file and applies it to
 the running process when no pipeline work is active. `db_path` and `device` require a restart.
 A change to `encode_workers` restarts the worker group. A save while work is running is

@@ -52,7 +52,12 @@ StateDirectoryMode=0750
 
 ExecStart=/usr/local/bin/hanstheripper serve \
     -config /var/lib/hanstheripper/hanstheripper.toml \
-    -addr 127.0.0.1:8383
+    -addr 127.0.0.1:8383 \
+    -log-level info
+
+# -log-level takes debug, info, warn, or error. Everything the server logs goes
+# to standard error and therefore to the journal; raise it to warn to keep the
+# per-stage progress lines out of it.
 
 Restart=on-failure
 RestartSec=10s

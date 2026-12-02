@@ -84,8 +84,26 @@ commands:
 run "hanstheripper <command> -h" for the flags of a command`)
 }
 
-func newLogger() *slog.Logger {
-	return slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
+func newLogger(level slog.Level) *slog.Logger {
+	return slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
+}
+
+// parseLogLevel turns the -log-level value into a level. An unknown name is an
+// error rather than a fallback, because a typo in a unit file would otherwise
+// silently keep the default verbosity.
+func parseLogLevel(name string) (slog.Level, error) {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "debug":
+		return slog.LevelDebug, nil
+	case "info":
+		return slog.LevelInfo, nil
+	case "warn", "warning":
+		return slog.LevelWarn, nil
+	case "error":
+		return slog.LevelError, nil
+	default:
+		return 0, fmt.Errorf("serve: unknown log level %q, expected debug, info, warn, or error", name)
+	}
 }
 
 func runServe(args []string) error {
@@ -93,11 +111,17 @@ func runServe(args []string) error {
 	configPath := flags.String("config", defaultConfigPath(), "path to the configuration file")
 	addr := flags.String("addr", "127.0.0.1:8383", "HTTP listen address")
 	devicePath := flags.String("device", "", "optical drive block device, overriding the configuration")
+	logLevel := flags.String("log-level", "info", "log verbosity: debug, info, warn, or error")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
 	if flags.NArg() > 0 {
 		return fmt.Errorf("serve: unexpected arguments: %s", strings.Join(flags.Args(), " "))
+	}
+
+	level, err := parseLogLevel(*logLevel)
+	if err != nil {
+		return err
 	}
 
 	cfg, err := config.Load(*configPath)
@@ -109,7 +133,7 @@ func runServe(args []string) error {
 		cfg.Drive = *devicePath
 	}
 
-	logger := newLogger()
+	logger := newLogger(level)
 	logger.Info("configuration loaded", "path", *configPath, "device", cfg.Drive)
 	if cfg.TMDBAPIKey == "" {
 		logger.Warn("no TMDB API key configured; disc analysis cannot look up metadata",

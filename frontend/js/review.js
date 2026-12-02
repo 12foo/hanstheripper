@@ -24,6 +24,7 @@ import {
   EmptyState,
   Field,
   Layout,
+  MappingSummary,
   NumberInput,
   ProblemList,
   Section,
@@ -160,6 +161,13 @@ function defaultAngle(disc) {
 
   const angles = discAngles(disc);
   return angles.length > 0 ? angles[0] : 1;
+}
+
+// angleLabel names an angle in the select and in the collapsed line of the
+// angle disclosure. Angle one is called the default because it is the copy a
+// player shows without anyone pressing the angle button.
+function angleLabel(angle) {
+  return t(angle === 1 ? 'review.angle.default' : 'review.angle.value', { angle });
 }
 
 function toggle(disc) {
@@ -522,7 +530,12 @@ function mappingRow(row, isTV) {
   return m('tr', { key: name }, [
     m('td', { class: 'table__mono' }, name),
     m('td', { class: 'table__number' }, formatDuration(titleDuration(name))),
-    m('td', { class: 'mapping__streams' }, m(TrackChips, { tracks: titleTracks(name) })),
+    m('td', { class: 'mapping__streams' }, m(TrackChips, { kind: 'audio', tracks: titleTracks(name) })),
+    m(
+      'td',
+      { class: 'mapping__streams' },
+      m(TrackChips, { kind: 'subtitle', tracks: titleTracks(name) }),
+    ),
     m('td', { class: 'mapping__assign' }, assignmentCell(title, row.index, isTV)),
   ]);
 }
@@ -534,7 +547,8 @@ function mappingTable(rows, isTV) {
         m('tr', {}, [
           m('th', {}, t('titles.source')),
           m('th', { class: 'table__number' }, t('titles.duration')),
-          m('th', {}, t('titles.tracks')),
+          m('th', {}, t('titles.audio')),
+          m('th', {}, t('titles.subtitle')),
           m('th', {}, isTV ? t('review.column.episode') : t('titles.role')),
         ]),
       ]),
@@ -766,30 +780,42 @@ function editorView() {
             }),
           ])
         : null,
-      editor.angles.length > 1
-        ? m(
-            Field,
-            {
-              id: 'mapping-angle',
-              label: t('review.field.angle'),
-              hint: t('review.field.angleHint'),
-            },
-            [
-              m(Select, {
+    ]),
+
+    // The angle is not a normal decision. A disc is mapped and ripped with
+    // the default angle unless the operator explicitly chose another one, so
+    // the switch stays folded away and the common case never stops here.
+    editor.angles.length > 1
+      ? m(
+          'div',
+          { class: 'mapping__angle' },
+          m(
+            Disclosure,
+            { summary: angleLabel(editor.angle) },
+            m(
+              Field,
+              {
                 id: 'mapping-angle',
                 label: t('review.field.angle'),
-                value: String(editor.angle),
-                disabled: editor.angleLoading,
-                options: editor.angles.map((angle) => ({
-                  value: String(angle),
-                  label: t(angle === 1 ? 'review.angle.default' : 'review.angle.value', { angle }),
-                })),
-                onchange: (value) => setAngle(Number(value)),
-              }),
-            ],
-          )
-        : null,
-    ]),
+                hint: t('review.field.angleHint'),
+              },
+              [
+                m(Select, {
+                  id: 'mapping-angle',
+                  label: t('review.field.angle'),
+                  value: String(editor.angle),
+                  disabled: editor.angleLoading,
+                  options: editor.angles.map((angle) => ({
+                    value: String(angle),
+                    label: angleLabel(angle),
+                  })),
+                  onchange: (value) => setAngle(Number(value)),
+                }),
+              ],
+            ),
+          ),
+        )
+      : null,
 
     editor.problems.length
       ? m(Banner, { kind: 'danger', title: t('review.problems.title') }, m(ProblemList, { problems: editor.problems }))
@@ -835,7 +861,7 @@ function isMapped(disc) {
 function discCard(disc) {
   const open = state.editor && state.editor.discId === disc.id;
 
-  return m(DiscCard, { key: disc.id, disc, hideTitles: open }, [
+  return m(DiscCard, { key: disc.id, disc, hideTitles: true }, [
     disc.problems && disc.problems.length
       ? m(
           Banner,
@@ -843,6 +869,7 @@ function discCard(disc) {
           m(ProblemList, { problems: disc.problems }),
         )
       : null,
+    open ? null : m(MappingSummary, { disc }),
     m('div', { class: 'disc__actions' }, [
       m(
         Button,

@@ -1097,6 +1097,10 @@ p {
   gap: 14px;
 }
 
+.mapping__angle {
+  margin-top: 16px;
+}
+
 .mapping__actions {
   display: flex;
   flex-wrap: wrap;
@@ -1108,9 +1112,9 @@ p {
   vertical-align: middle;
 }
 
-/* The two columns the operator works in keep their width, so that the stream
- * chips do not squeeze them and the assignment controls stay under the
- * finger. The rest of the table takes what is left. */
+/* The stream and assignment columns keep their width, so that the track
+ * chips do not squeeze the decision and the assignment controls stay under
+ * the finger. The rest of the table takes what is left. */
 .mapping__streams {
   min-width: 150px;
 }
@@ -1133,10 +1137,206 @@ p {
   flex: 0 0 auto;
 }
 
+/* The closed review card lists only what the mapping rips. The box separates
+ * that answer from the disc facts above it, and a dashed border says the disc
+ * has no decision yet. */
+.mapping-summary {
+  margin-top: 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+
+.mapping-summary--empty {
+  border-style: dashed;
+}
+
+.mapping-summary__facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 14px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.mapping-summary__label {
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 620;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.mapping-summary__list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mapping-summary__item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.mapping-summary__item:first-child {
+  padding-top: 0;
+  border-top: none;
+}
+
+.mapping-summary__slot {
+  flex: 0 0 auto;
+}
+
+.mapping-summary__name {
+  flex: 1 1 200px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.mapping-summary__name--mono {
+  font-family: var(--mono);
+  font-size: 12.5px;
+}
+
+.mapping-summary__source {
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+.mapping-summary__duration {
+  margin-left: auto;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.mapping-summary__note {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 13.5px;
+}
+
 .chips {
   display: flex;
   flex-wrap: wrap;
   gap: 5px;
+}
+
+/* --- track summary ------------------------------------------------------- */
+
+.chips .badge {
+  gap: 3px;
+  white-space: nowrap;
+}
+
+.tracks__more {
+  position: relative;
+  display: inline-flex;
+}
+
+.tracks__more-button {
+  min-width: 24px;
+  height: 22px;
+  padding: 0 7px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 999px;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.tracks__more-button:hover,
+.tracks__more-button:focus-visible {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.tracks__more-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.tracks__popup {
+  display: none;
+  position: absolute;
+  z-index: 30;
+  top: calc(100% + 6px);
+  left: 0;
+  width: max-content;
+  max-width: min(300px, calc(100vw - 32px));
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 400;
+  letter-spacing: normal;
+  line-height: 1.45;
+  text-align: left;
+  text-transform: none;
+  white-space: normal;
+}
+
+.tracks__more:hover .tracks__popup,
+.tracks__more:focus-within .tracks__popup {
+  display: block;
+}
+
+/* The popup sits a few pixels below its trigger. This invisible strip spans
+ * that gap, so moving the pointer down to read the list does not leave the
+ * trigger and close the popup on the way. */
+.tracks__popup::before {
+  content: '';
+  position: absolute;
+  right: 0;
+  bottom: 100%;
+  left: 0;
+  height: 6px;
+}
+
+/* A table clips its overflow to scroll sideways on a narrow screen. While a
+ * track popup is open the clip would cut the popup off, so the table stops
+ * clipping for as long as the operator holds it open. */
+.table-wrap:has(.tracks__more:hover),
+.table-wrap:has(.tracks__more:focus-within) {
+  overflow: visible;
+}
+
+.tracks__popup-title {
+  display: block;
+  font-weight: 620;
+}
+
+.tracks__popup-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tracks__popup-note {
+  display: block;
+  margin-top: 7px;
+  color: var(--muted);
+  font-size: 12px;
 }
 
 .muted {
@@ -1195,6 +1395,10 @@ p {
 
   .mapping__episode .input:first-child {
     width: 11ch;
+  }
+
+  .tracks__more-button {
+    height: 32px;
   }
 
   .disclosure__summary {

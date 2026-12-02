@@ -9,8 +9,8 @@
 // and components are written in terms of each other (Section uses Card,
 // Field uses the input components, TokenInput uses Button). Every component
 // is presentational: it takes attrs and children and knows nothing about the
-// API. Only Layout, LanguageSwitch, DiscCard, and TitleTable read the
-// interface language, and only to label themselves.
+// API. Only Layout, LanguageSwitch, DiscCard, MappingSummary, and TitleTable
+// read the interface language, and only to label themselves.
 
 import m from './mithril.js';
 import { language, languages, setLanguage, t } from './i18n.js';
@@ -521,42 +521,174 @@ export function stateBadgeKind(state) {
 function codecName(codec) {
   if (!codec) return '';
   // MakeMKV reports codec ids such as V_MPEG2 and A_AC3. The prefix only says
-  // which kind of stream it is, which the table already shows.
+  // which kind of stream it is, which the group already shows.
   return codec.replace(/^[VA]S?_/, '').replace(/_/g, ' ');
 }
 
-function trackLabel(track) {
-  const parts = [codecName(track.codec)];
-  if (track.language) parts.push(track.language);
-  if (track.channels && track.channels > 2) parts.push(`${track.channels}ch`);
-  if (track.forced) parts.push(t('tracks.forced'));
-  return parts.filter(Boolean).join(' ');
+// languageFlags maps the language codes a disc reports to a country flag. A
+// flag is a country rather than a language, so the table keeps one agreed
+// country per language and shows the language code beside it. Unknown and
+// untagged languages get no flag.
+const languageFlags = {
+  en: '🇬🇧',
+  eng: '🇬🇧',
+  de: '🇩🇪',
+  ger: '🇩🇪',
+  deu: '🇩🇪',
+  fr: '🇫🇷',
+  fre: '🇫🇷',
+  fra: '🇫🇷',
+  es: '🇪🇸',
+  spa: '🇪🇸',
+  it: '🇮🇹',
+  ita: '🇮🇹',
+  ja: '🇯🇵',
+  jpn: '🇯🇵',
+  zh: '🇨🇳',
+  chi: '🇨🇳',
+  zho: '🇨🇳',
+  pt: '🇵🇹',
+  por: '🇵🇹',
+  ru: '🇷🇺',
+  rus: '🇷🇺',
+  nl: '🇳🇱',
+  dut: '🇳🇱',
+  nld: '🇳🇱',
+  sv: '🇸🇪',
+  swe: '🇸🇪',
+  no: '🇳🇴',
+  nor: '🇳🇴',
+  nob: '🇳🇴',
+  nno: '🇳🇴',
+  da: '🇩🇰',
+  dan: '🇩🇰',
+  fi: '🇫🇮',
+  fin: '🇫🇮',
+  pl: '🇵🇱',
+  pol: '🇵🇱',
+  cs: '🇨🇿',
+  cze: '🇨🇿',
+  ces: '🇨🇿',
+  el: '🇬🇷',
+  gre: '🇬🇷',
+  ell: '🇬🇷',
+  tr: '🇹🇷',
+  tur: '🇹🇷',
+  ko: '🇰🇷',
+  kor: '🇰🇷',
+  ar: '🇸🇦',
+  ara: '🇸🇦',
+  hu: '🇭🇺',
+  hun: '🇭🇺',
+  ro: '🇷🇴',
+  rum: '🇷🇴',
+  ron: '🇷🇴',
+  uk: '🇺🇦',
+  ukr: '🇺🇦',
+  he: '🇮🇱',
+  heb: '🇮🇱',
+  hi: '🇮🇳',
+  hin: '🇮🇳',
+  th: '🇹🇭',
+  tha: '🇹🇭',
+  vi: '🇻🇳',
+  vie: '🇻🇳',
+  id: '🇮🇩',
+  ind: '🇮🇩',
+  ms: '🇲🇾',
+  may: '🇲🇾',
+  msa: '🇲🇾',
+  is: '🇮🇸',
+  ice: '🇮🇸',
+  isl: '🇮🇸',
+  hr: '🇭🇷',
+  hrv: '🇭🇷',
+  sr: '🇷🇸',
+  srp: '🇷🇸',
+  sk: '🇸🇰',
+  slo: '🇸🇰',
+  slk: '🇸🇰',
+  sl: '🇸🇮',
+  slv: '🇸🇮',
+  bg: '🇧🇬',
+  bul: '🇧🇬',
+  et: '🇪🇪',
+  est: '🇪🇪',
+  lv: '🇱🇻',
+  lav: '🇱🇻',
+  lt: '🇱🇹',
+  lit: '🇱🇹',
+};
+
+function languageFlag(code) {
+  const language = String(code || '').toLowerCase().split(/[-_]/)[0];
+  return languageFlags[language] || '';
 }
 
-// TrackChips lists the streams of one title. A stream that the selection rule
-// drops is shown muted instead of hidden: the operator should be able to see
-// that the disc carries a French track and that this configuration will not
-// rip it, without having to read the analysis log.
-export const TrackChips = {
+// trackText is one kept track or one line of the hidden list: the flag first,
+// then what the stream carries. An unknown or untagged language has no flag,
+// so its code stays visible; a known language is not spelled out twice.
+function trackText(track) {
+  const flag = languageFlag(track.language);
+  const language = flag || track.language || t('tracks.untagged');
+  const parts = [
+    language,
+    codecName(track.codec),
+    track.channels && track.channels > 2 ? `${track.channels}ch` : '',
+    track.forced ? t('tracks.forced') : '',
+  ];
+  return parts.filter(Boolean).join(' · ');
+}
+
+// HiddenTracks is the small control behind the kept streams. Opening it on
+// hover and on focus keeps the dropped languages out of the way without
+// hiding them from an operator who looks for them. The notice names the one
+// place that decides whether they are ripped.
+const HiddenTracks = {
   view: ({ attrs }) => {
     const tracks = attrs.tracks || [];
-    if (tracks.length === 0) return m('span', { class: 'muted' }, t('tracks.none'));
 
-    return m(
-      'div',
-      { class: 'chips' },
-      tracks.map((track, index) =>
-        m(
-          Badge,
-          {
-            key: index,
-            kind: track.kept ? 'neutral' : 'muted',
-            title: track.kept ? undefined : t('tracks.dropped'),
-          },
-          [track.kind, trackLabel(track)].filter(Boolean).join(' '),
-        ),
+    return m('div', { class: 'tracks__more' }, [
+      m(
+        'button',
+        {
+          type: 'button',
+          class: 'tracks__more-button',
+          'aria-label': t('tracks.hiddenLabel'),
+        },
+        `+${tracks.length}`,
       ),
-    );
+      m('div', { class: 'tracks__popup', role: 'tooltip' }, [
+        m('span', { class: 'tracks__popup-title' }, t('tracks.hiddenTitle')),
+        m(
+          'ul',
+          { class: 'tracks__popup-list' },
+          tracks.map((track, index) => m('li', { key: index }, trackText(track))),
+        ),
+        m('span', { class: 'tracks__popup-note' }, t('tracks.hiddenHint')),
+      ]),
+    ]);
+  },
+};
+
+// TrackChips lists one kind of stream from a title. Video is left out because
+// every title carries exactly one video stream and the preview would only add
+// noise. A language the configured rule drops is behind a small count instead
+// of standing in the main list.
+export const TrackChips = {
+  view: ({ attrs }) => {
+    const tracks = (attrs.tracks || []).filter((track) => track.kind === attrs.kind);
+    if (tracks.length === 0) return m('span', { class: 'muted' }, t('tracks.noneKind'));
+
+    const kept = tracks.filter((track) => track.kept);
+    const hidden = tracks.filter((track) => !track.kept);
+
+    return m('div', { class: 'chips' }, [
+      kept.map((track, index) =>
+        m(Badge, { key: `kept-${index}`, kind: 'neutral' }, trackText(track)),
+      ),
+      hidden.length ? m(HiddenTracks, { tracks: hidden }) : null,
+    ]);
   },
 };
 
@@ -585,7 +717,8 @@ export const TitleTable = {
             m('th', { class: 'table__number' }, t('titles.duration')),
             m('th', { class: 'table__number' }, t('titles.size')),
             m('th', { class: 'table__number' }, t('titles.chapters')),
-            m('th', {}, t('titles.tracks')),
+            m('th', {}, t('titles.audio')),
+            m('th', {}, t('titles.subtitle')),
             m('th', {}, t('titles.role')),
             m('th', {}, t('titles.state')),
             m('th', {}, t('titles.progress')),
@@ -612,7 +745,8 @@ export const TitleTable = {
                 m('td', { class: 'table__number' }, formatDuration(title.duration_ms)),
                 m('td', { class: 'table__number' }, formatSize(title.size_bytes)),
                 m('td', { class: 'table__number' }, String(title.chapters || 0)),
-                m('td', {}, m(TrackChips, { tracks: title.tracks })),
+                m('td', {}, m(TrackChips, { kind: 'audio', tracks: title.tracks })),
+                m('td', {}, m(TrackChips, { kind: 'subtitle', tracks: title.tracks })),
                 m('td', {}, m(Badge, { kind: title.role === 'unknown' ? 'warning' : 'neutral' }, roleText(title))),
                 m('td', {}, titleState(title)),
                 m('td', {}, [
@@ -681,9 +815,125 @@ function roleText(title) {
   return t(`role.${title.role}`);
 }
 
+// MappingSummary is what the review list shows for a disc that is not being
+// edited: only the titles the stored mapping will rip, in the order the disc
+// plays them, instead of every stream the scan found. A disc without a
+// mapping has nothing to list, so it falls back to the scan's statistics and
+// says that a decision is still missing.
+export const MappingSummary = {
+  view: ({ attrs }) => {
+    const disc = attrs.disc;
+    const titles = disc.titles || [];
+    const produced = titles
+      .map((title, index) => ({ title, index }))
+      .filter((entry) => entry.title.role === 'main' || entry.title.role === 'episode')
+      .sort((left, right) => {
+        if (left.title.role !== right.title.role) {
+          return left.title.role === 'main' ? -1 : 1;
+        }
+        const numbers = (left.title.episode || 0) - (right.title.episode || 0);
+        return numbers || left.index - right.index;
+      })
+      .map((entry) => entry.title);
+
+    if (produced.length === 0) return missingMapping(titles);
+
+    const duration = produced.reduce((sum, title) => sum + (title.duration_ms || 0), 0);
+    const size = produced.reduce((sum, title) => sum + (title.size_bytes || 0), 0);
+
+    return m('div', { class: 'mapping-summary' }, [
+      m('div', { class: 'mapping-summary__facts' }, [
+        m('span', { class: 'mapping-summary__label' }, t('review.summary.toRip')),
+        m('span', {}, producedCount(produced)),
+        duration > 0 ? m('span', {}, formatDuration(duration)) : null,
+        size > 0 ? m('span', {}, formatSize(size)) : null,
+      ]),
+      m(
+        'ul',
+        { class: 'mapping-summary__list' },
+        produced.map((title) => producedItem(title)),
+      ),
+    ]);
+  },
+};
+
+// producedCount names what the mapping rips. A television disc counts
+// episodes, because that is what the operator recognises it by; a mix or a
+// movie counts titles.
+function producedCount(titles) {
+  const episodes = titles.filter((title) => title.role === 'episode').length;
+  if (episodes > 0 && episodes === titles.length) {
+    return episodes === 1
+      ? t('review.summary.oneEpisode')
+      : t('review.summary.episodes', { count: episodes });
+  }
+  return titles.length === 1
+    ? t('review.summary.oneTitle')
+    : t('review.summary.titles', { count: titles.length });
+}
+
+// producedItem is one title that will be ripped. The episode title is the
+// name when the operator gave one, and the source file name stays visible
+// beside it so that the row still points at the disc.
+function producedItem(title) {
+  const episode = title.role === 'episode' && title.episode;
+  const named = episode && title.episode_title;
+
+  return m('li', { key: title.source_file_name, class: 'mapping-summary__item' }, [
+    m(
+      'span',
+      { class: 'mapping-summary__slot' },
+      episode
+        ? m(Badge, { kind: 'info' }, t('review.summary.episode', { number: episode }))
+        : m(Badge, { kind: 'neutral' }, t('role.main')),
+    ),
+    m(
+      'span',
+      { class: c('mapping-summary__name', !named && 'mapping-summary__name--mono') },
+      named ? title.episode_title : title.source_file_name,
+    ),
+    named ? m('span', { class: 'mapping-summary__source' }, title.source_file_name) : null,
+    m('span', { class: 'mapping-summary__duration' }, formatDuration(title.duration_ms)),
+  ]);
+}
+
+// missingMapping is the fallback for a disc that has not been decided yet. It
+// reports what the scan found instead of an empty list, and a disc that was
+// mapped to rip nothing gets the matching sentence.
+function missingMapping(titles) {
+  if (titles.length === 0) return m('p', { class: 'muted' }, t('titles.empty'));
+
+  const longest = titles.reduce((maximum, title) => Math.max(maximum, title.duration_ms || 0), 0);
+  const size = titles.reduce((sum, title) => sum + (title.size_bytes || 0), 0);
+  const decided = titles.some((title) => title.role !== 'unknown');
+
+  return m('div', { class: 'mapping-summary mapping-summary--empty' }, [
+    m('div', { class: 'mapping-summary__facts' }, [
+      m('span', { class: 'mapping-summary__label' }, t('review.summary.scanned')),
+      m(
+        'span',
+        {},
+        titles.length === 1
+          ? t('review.summary.oneTitle')
+          : t('review.summary.titles', { count: titles.length }),
+      ),
+      longest > 0
+        ? m('span', {}, t('review.summary.longest', { duration: formatDuration(longest) }))
+        : null,
+      size > 0 ? m('span', {}, formatSize(size)) : null,
+    ]),
+    m(
+      'p',
+      { class: 'mapping-summary__note' },
+      t(decided ? 'review.summary.nothing' : 'review.summary.unmapped'),
+    ),
+  ]);
+}
+
 // DiscCard is one disc with its titles. It is used by the dashboard and by
-// the review list, so it takes no actions of its own. hideTitles lets the
-// review list show its mapping form in place of the read-only title list.
+// the review list, so it takes no actions of its own. hideTitles lets a view
+// show its own content in place of the read-only title list; the review list
+// uses it for the mapping summary and the mapping form.
 export const DiscCard = {
   view: ({ attrs, children }) => {
     const disc = attrs.disc;

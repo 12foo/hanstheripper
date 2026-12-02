@@ -93,7 +93,7 @@ func (db *DB) SetRipLog(ctx context.Context, titleID int64, logPath string) erro
 // encoded file that the publisher could copy, and a publish failure that
 // reaches this transition is one whose rip file had to be produced again.
 func (db *DB) RetryRip(ctx context.Context, titleID int64) error {
-	return db.updateRip(ctx, titleID, func(tx *sql.Tx, discID, timestamp string) error {
+	return db.updateTitle(ctx, titleID, "retry rip", func(tx *sql.Tx, _ string, timestamp string) error {
 		_, err := tx.ExecContext(ctx, `
 			UPDATE titles SET
 				rip_state = 'pending', rip_attempt = 0, rip_error = NULL,
@@ -114,7 +114,7 @@ func (db *DB) RetryRip(ctx context.Context, titleID int64) error {
 // The disc state is recomputed in the same transaction, so it cannot describe
 // a state the titles are not in.
 func (db *DB) SetRipped(ctx context.Context, titleID int64, path string, media domain.Media) error {
-	return db.updateRip(ctx, titleID, func(tx *sql.Tx, discID, timestamp string) error {
+	return db.updateTitle(ctx, titleID, "set ripped", func(tx *sql.Tx, _ string, timestamp string) error {
 		_, err := tx.ExecContext(ctx, `
 			UPDATE titles SET
 				rip_state = 'ripped', rip_path = ?, streams_json = ?,
@@ -132,7 +132,7 @@ func (db *DB) SetRipped(ctx context.Context, titleID int64, path string, media d
 // once the attempts are used up; a failure that is retried goes through
 // ResetRip instead.
 func (db *DB) SetRipFailed(ctx context.Context, titleID int64, message, logPath string) error {
-	return db.updateRip(ctx, titleID, func(tx *sql.Tx, discID, timestamp string) error {
+	return db.updateTitle(ctx, titleID, "set rip failed", func(tx *sql.Tx, _ string, timestamp string) error {
 		_, err := tx.ExecContext(ctx, `
 			UPDATE titles SET
 				rip_state = 'failed', rip_error = ?, rip_log_path = ?,
@@ -150,7 +150,7 @@ func (db *DB) SetRipFailed(ctx context.Context, titleID int64, message, logPath 
 // be retried. The attempt counter is not touched; it was incremented when the
 // row was claimed, which is what makes the limit apply across a restart.
 func (db *DB) ResetRip(ctx context.Context, titleID int64, message, logPath string) error {
-	return db.updateRip(ctx, titleID, func(tx *sql.Tx, discID, timestamp string) error {
+	return db.updateTitle(ctx, titleID, "reset rip", func(tx *sql.Tx, _ string, timestamp string) error {
 		_, err := tx.ExecContext(ctx, `
 			UPDATE titles SET
 				rip_state = 'pending', rip_error = ?, rip_log_path = ?,
@@ -178,13 +178,17 @@ func (db *DB) RipWork(ctx context.Context, discID string) (bool, error) {
 	return count > 0, nil
 }
 
-// updateRip runs an update for one title and recomputes the disc state in the
-// same transaction. The callback receives the title's disc, so the caller does
-// not have to look it up separately.
-func (db *DB) updateRip(ctx context.Context, titleID int64, update func(*sql.Tx, string, string) error) error {
+// updateTitle runs an update for one title and recomputes the disc state in
+// the same transaction. Both title state machines change a row this way, so
+// the disc state cannot describe something the titles are not in.
+//
+// action names the change in the errors it produces, for example "retry rip".
+// The callback receives the title's disc and the timestamp to write, so the
+// caller does not have to look either up.
+func (db *DB) updateTitle(ctx context.Context, titleID int64, action string, update func(*sql.Tx, string, string) error) error {
 	tx, err := db.sql.BeginTx(ctx, nil)
 	if err != nil {
-		return fmt.Errorf("store: update rip of title %d: %w", titleID, err)
+		return fmt.Errorf("store: %s of title %d: %w", action, titleID, err)
 	}
 	defer tx.Rollback()
 
@@ -194,7 +198,7 @@ func (db *DB) updateRip(ctx context.Context, titleID int64, update func(*sql.Tx,
 		return fmt.Errorf("store: title %d: %w", titleID, errNotFound)
 	}
 	if err != nil {
-		return fmt.Errorf("store: update rip of title %d: %w", titleID, err)
+		return fmt.Errorf("store: %s of title %d: %w", action, titleID, err)
 	}
 
 	timestamp := now()
@@ -202,10 +206,10 @@ func (db *DB) updateRip(ctx context.Context, titleID int64, update func(*sql.Tx,
 		return err
 	}
 	if err := recomputeDiscState(ctx, tx, discID); err != nil {
-		return fmt.Errorf("store: update rip of title %d: %w", titleID, err)
+		return fmt.Errorf("store: %s of title %d: %w", action, titleID, err)
 	}
 	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("store: update rip of title %d: %w", titleID, err)
+		return fmt.Errorf("store: %s of title %d: %w", action, titleID, err)
 	}
 	return nil
 }

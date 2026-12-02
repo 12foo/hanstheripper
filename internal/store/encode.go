@@ -91,7 +91,7 @@ func (db *DB) SetPubLog(ctx context.Context, titleID int64, logPath string) erro
 // encode and the publish stage and each half is allowed three attempts of its
 // own.
 func (db *DB) SetEncoded(ctx context.Context, titleID int64) error {
-	return db.updatePub(ctx, titleID, func(tx *sql.Tx, timestamp string) error {
+	return db.updateTitle(ctx, titleID, "set encoded", func(tx *sql.Tx, _ string, timestamp string) error {
 		_, err := tx.ExecContext(ctx, `
 			UPDATE titles SET
 				pub_state = 'encoded', pub_attempt = 0,
@@ -109,7 +109,7 @@ func (db *DB) SetEncoded(ctx context.Context, titleID int64) error {
 // attempts. The stream list still describes the ripped file, so the encode
 // can run again without ripping it first.
 func (db *DB) RetryEncode(ctx context.Context, titleID int64) error {
-	return db.updatePub(ctx, titleID, func(tx *sql.Tx, timestamp string) error {
+	return db.updateTitle(ctx, titleID, "retry encode", func(tx *sql.Tx, _ string, timestamp string) error {
 		_, err := tx.ExecContext(ctx, `
 			UPDATE titles SET
 				pub_state = 'pending', pub_attempt = 0,
@@ -127,7 +127,7 @@ func (db *DB) RetryEncode(ctx context.Context, titleID int64) error {
 // used once the attempts are used up; a failure that is retried goes through
 // ResetEncode instead.
 func (db *DB) SetEncodeFailed(ctx context.Context, titleID int64, message, logPath string) error {
-	return db.updatePub(ctx, titleID, func(tx *sql.Tx, timestamp string) error {
+	return db.updateTitle(ctx, titleID, "set encode failed", func(tx *sql.Tx, _ string, timestamp string) error {
 		_, err := tx.ExecContext(ctx, `
 			UPDATE titles SET
 				pub_state = 'failed', pub_error = ?, pub_log_path = ?,
@@ -146,7 +146,7 @@ func (db *DB) SetEncodeFailed(ctx context.Context, titleID int64, message, logPa
 // incremented when the row was claimed, which is what makes the limit apply
 // across a restart.
 func (db *DB) ResetEncode(ctx context.Context, titleID int64, message, logPath string) error {
-	return db.updatePub(ctx, titleID, func(tx *sql.Tx, timestamp string) error {
+	return db.updateTitle(ctx, titleID, "reset encode", func(tx *sql.Tx, _ string, timestamp string) error {
 		_, err := tx.ExecContext(ctx, `
 			UPDATE titles SET
 				pub_state = 'pending', pub_error = ?, pub_log_path = ?,
@@ -158,35 +158,4 @@ func (db *DB) ResetEncode(ctx context.Context, titleID int64, message, logPath s
 		}
 		return nil
 	})
-}
-
-// updatePub runs an update for one title and recomputes the disc state in the
-// same transaction.
-func (db *DB) updatePub(ctx context.Context, titleID int64, update func(*sql.Tx, string) error) error {
-	tx, err := db.sql.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("store: update publish state of title %d: %w", titleID, err)
-	}
-	defer tx.Rollback()
-
-	var discID string
-	err = tx.QueryRowContext(ctx, `SELECT disc_id FROM titles WHERE id = ?`, titleID).Scan(&discID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return fmt.Errorf("store: title %d: %w", titleID, errNotFound)
-	}
-	if err != nil {
-		return fmt.Errorf("store: update publish state of title %d: %w", titleID, err)
-	}
-
-	timestamp := now()
-	if err := update(tx, timestamp); err != nil {
-		return err
-	}
-	if err := recomputeDiscState(ctx, tx, discID); err != nil {
-		return fmt.Errorf("store: update publish state of title %d: %w", titleID, err)
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("store: update publish state of title %d: %w", titleID, err)
-	}
-	return nil
 }

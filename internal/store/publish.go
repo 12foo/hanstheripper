@@ -92,7 +92,7 @@ func (db *DB) Publishing(ctx context.Context) ([]domain.Title, error) {
 // SetPublished records a published file. The disc state is recomputed in the
 // same transaction, so the last published title makes the disc done.
 func (db *DB) SetPublished(ctx context.Context, titleID int64, publishedPath string) error {
-	return db.updatePub(ctx, titleID, func(tx *sql.Tx, timestamp string) error {
+	return db.updateTitle(ctx, titleID, "set published", func(tx *sql.Tx, _ string, timestamp string) error {
 		_, err := tx.ExecContext(ctx, `
 			UPDATE titles SET
 				pub_state = 'published', published_path = ?,
@@ -110,7 +110,7 @@ func (db *DB) SetPublished(ctx context.Context, titleID int64, publishedPath str
 // is used once the attempts are used up or when retrying cannot help, as with
 // a collision.
 func (db *DB) SetPublishFailed(ctx context.Context, titleID int64, message, logPath string) error {
-	return db.updatePub(ctx, titleID, func(tx *sql.Tx, timestamp string) error {
+	return db.updateTitle(ctx, titleID, "set publish failed", func(tx *sql.Tx, _ string, timestamp string) error {
 		_, err := tx.ExecContext(ctx, `
 			UPDATE titles SET
 				pub_state = 'failed', pub_error = ?, pub_log_path = ?,
@@ -129,7 +129,7 @@ func (db *DB) SetPublishFailed(ctx context.Context, titleID int64, message, logP
 // encoded file must still exist; the caller checks that before choosing this
 // transition.
 func (db *DB) RetryPublish(ctx context.Context, titleID int64) error {
-	return db.updatePub(ctx, titleID, func(tx *sql.Tx, timestamp string) error {
+	return db.updateTitle(ctx, titleID, "retry publish", func(tx *sql.Tx, _ string, timestamp string) error {
 		_, err := tx.ExecContext(ctx, `
 			UPDATE titles SET
 				pub_state = 'encoded', pub_attempt = 0,
@@ -152,7 +152,7 @@ func (db *DB) RetryPublish(ctx context.Context, titleID int64) error {
 // again. The attempt counter is not touched; it was incremented when the row
 // was claimed.
 func (db *DB) ResetPublish(ctx context.Context, titleID int64, message, logPath string) error {
-	return db.updatePub(ctx, titleID, func(tx *sql.Tx, timestamp string) error {
+	return db.updateTitle(ctx, titleID, "reset publish", func(tx *sql.Tx, _ string, timestamp string) error {
 		_, err := tx.ExecContext(ctx, `
 			UPDATE titles SET
 				pub_state = 'encoded', pub_error = ?, pub_log_path = ?,

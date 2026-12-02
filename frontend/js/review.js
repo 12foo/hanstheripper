@@ -47,10 +47,6 @@ const state = {
   // editor is the open mapping form. Only one disc is edited at a time, which
   // keeps the suggestions fetch to one request and the form to one place.
   editor: null,
-  // openDisc is the disc the URL asked the view to open, from
-  // /review?disc=<id>. It is consumed once, after the list has loaded, so a
-  // later refresh does not reopen an editor the operator closed.
-  openDisc: null,
 };
 
 function refresh() {
@@ -69,7 +65,6 @@ function refresh() {
         // nothing left to send.
         state.editor = null;
       }
-      openRequested();
     })
     .catch((error) => {
       state.error = error;
@@ -82,18 +77,6 @@ function refresh() {
 }
 
 let unsubscribe = null;
-
-// openRequested opens the disc a link from the dashboard named. The target is
-// used once: the URL keeps it, so reloading the page opens the same editor
-// again, but a refresh caused by an event leaves a closed form closed.
-function openRequested() {
-  const id = state.openDisc;
-  if (!id) return;
-  state.openDisc = null;
-
-  const disc = state.discs.find((item) => item.id === id);
-  if (disc) toggle(disc);
-}
 
 function watch() {
   if (unsubscribe) return;
@@ -898,7 +881,6 @@ function discCard(disc) {
 
 export const Review = {
   oninit: () => {
-    state.openDisc = m.route.param('disc') || null;
     watch();
     refresh();
   },

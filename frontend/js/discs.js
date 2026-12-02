@@ -204,21 +204,6 @@ function needsAttention(disc) {
   return needsDecision(disc) || disc.state === 'error' || discHasFailure(disc);
 }
 
-// reviewHref opens the review view on one disc. The view reads the query
-// parameter when it loads, so the operator lands on that disc instead of a
-// list they have to search.
-function reviewHref(disc) {
-  return `/review?disc=${encodeURIComponent(disc.id)}`;
-}
-
-// reviewLabel is what the link offers: a disc without a mapping is mapped,
-// and one that already has a mapping is edited. Those are the same two actions
-// the review view itself offers.
-function reviewLabel(disc) {
-  const mapped = (disc.titles || []).some((title) => title.role !== 'unknown');
-  return mapped ? t('review.edit') : t('review.open');
-}
-
 function scanLine(drive) {
   const scan = drive.scan || {};
   if (scan.running) return m(Spinner, { label: t('drive.scanning') });
@@ -382,7 +367,7 @@ function attentionCard(disc) {
 
   return m(DiscCard, { key: disc.id, disc, hideTitles: true }, [
     m('div', { class: 'disc__actions' }, [
-      m(LinkButton, { href: reviewHref(disc), variant: 'primary' }, reviewLabel(disc)),
+      m(LinkButton, { href: '/review', variant: 'primary' }, t('nav.review')),
       deleteButton(disc),
     ]),
   ]);

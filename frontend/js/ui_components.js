@@ -748,11 +748,20 @@ export const TrackChips = {
 // producedOnly narrows the table to the titles the pipeline will rip and drops
 // the stream columns. The dashboard uses it for the discs in progress, where
 // the ignored titles and their tracks are noise.
+//
+// publishedOnly is the record of a finished disc: only the titles that
+// actually reached the library are listed, and the stream columns, the state,
+// the progress, and the size are left out. A skipped title, one that failed,
+// the audio and subtitle tracks the encode chose, and the size of the rip on
+// the disc are details of the work, not of what the operator now has; the
+// published file has a different size anyway.
 export const TitleTable = {
   view: ({ attrs }) => {
-    const titles = (attrs.titles || []).filter(
-      (title) => !attrs.producedOnly || title.role === 'main' || title.role === 'episode',
-    );
+    const finished = attrs.publishedOnly === true;
+    const titles = (attrs.titles || []).filter((title) => {
+      if (finished) return title.pub_state === 'published';
+      return !attrs.producedOnly || title.role === 'main' || title.role === 'episode';
+    });
     const progress = attrs.progress || {};
     if (titles.length === 0) {
       return m('p', { class: 'muted' }, t('titles.empty'));
@@ -764,13 +773,13 @@ export const TitleTable = {
           m('tr', {}, [
             m('th', {}, t('titles.source')),
             m('th', { class: 'table__number' }, t('titles.duration')),
-            m('th', { class: 'table__number' }, t('titles.size')),
+            finished ? null : m('th', { class: 'table__number' }, t('titles.size')),
             m('th', { class: 'table__number' }, t('titles.chapters')),
-            attrs.producedOnly ? null : m('th', {}, t('titles.audio')),
-            attrs.producedOnly ? null : m('th', {}, t('titles.subtitle')),
+            attrs.producedOnly || finished ? null : m('th', {}, t('titles.audio')),
+            attrs.producedOnly || finished ? null : m('th', {}, t('titles.subtitle')),
             m('th', {}, t('titles.role')),
-            m('th', {}, t('titles.state')),
-            m('th', {}, t('titles.progress')),
+            finished ? null : m('th', {}, t('titles.state')),
+            finished ? null : m('th', {}, t('titles.progress')),
           ]),
         ]),
         m(
@@ -793,30 +802,36 @@ export const TitleTable = {
                   ],
                 ),
                 m('td', { class: 'table__number' }, formatDuration(title.duration_ms)),
-                m('td', { class: 'table__number' }, formatSize(title.size_bytes)),
+                finished
+                  ? null
+                  : m('td', { class: 'table__number' }, formatSize(title.size_bytes)),
                 m('td', { class: 'table__number' }, String(title.chapters || 0)),
-                attrs.producedOnly
+                attrs.producedOnly || finished
                   ? null
                   : m('td', {}, m(TrackChips, { kind: 'audio', tracks: title.tracks })),
-                attrs.producedOnly
+                attrs.producedOnly || finished
                   ? null
                   : m('td', {}, m(TrackChips, { kind: 'subtitle', tracks: title.tracks })),
                 m('td', {}, m(Badge, { kind: title.role === 'unknown' ? 'warning' : 'neutral' }, roleText(title))),
-                m('td', {}, [
-                  titleState(title),
-                  failure ? m('div', { class: 'table__error' }, failure.message) : null,
-                  failure && failure.logPath
-                    ? m(LogLink, {
-                        href: `/api/titles/${title.id}/log`,
-                        label: t('titles.viewLog'),
-                      })
-                    : null,
-                ]),
-                m('td', {}, [
-                  progress[title.id]
-                    ? m(ProgressBar, { fraction: progress[title.id].fraction })
-                    : null,
-                ]),
+                finished
+                  ? null
+                  : m('td', {}, [
+                      titleState(title),
+                      failure ? m('div', { class: 'table__error' }, failure.message) : null,
+                      failure && failure.logPath
+                        ? m(LogLink, {
+                            href: `/api/titles/${title.id}/log`,
+                            label: t('titles.viewLog'),
+                          })
+                        : null,
+                    ]),
+                finished
+                  ? null
+                  : m('td', {}, [
+                      progress[title.id]
+                        ? m(ProgressBar, { fraction: progress[title.id].fraction })
+                        : null,
+                    ]),
               ],
             );
           }),
@@ -1011,6 +1026,8 @@ function missingMapping(titles) {
 // lets a view show its own content in place of the read-only title list; the
 // review list uses it for the mapping summary and the mapping form.
 // producedOnly narrows the title list to the titles that will be ripped.
+// publishedOnly narrows it to the titles that were published and leaves the
+// detail columns out; the history uses it for the record of a finished disc.
 export const DiscCard = {
   view: ({ attrs, children }) => {
     const disc = attrs.disc;
@@ -1041,6 +1058,7 @@ export const DiscCard = {
         titles: disc.titles,
         progress: attrs.progress,
         producedOnly: attrs.producedOnly,
+        publishedOnly: attrs.publishedOnly,
       }),
     ]);
   },

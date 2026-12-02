@@ -97,7 +97,9 @@ function discList(discs) {
   return m(
     'div',
     { class: 'stack' },
-    discs.map((disc) => m(DiscCard, { key: disc.id, disc }, discActions(disc))),
+    discs.map((disc) =>
+      m(DiscCard, { key: disc.id, disc, publishedOnly: true }, discActions(disc)),
+    ),
   );
 }
 

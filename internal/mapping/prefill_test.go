@@ -118,6 +118,59 @@ func TestPrefillTV(t *testing.T) {
 	}
 }
 
+// TestPrefillTVKeepsEpisodesThatShareCellNumbers covers a DVD whose episodes
+// are separate title sets, so every episode reports the same cell numbers and
+// one of them is missing the last cell. The exact play-all test cannot match
+// the play-all across title sets, so the superset and duplicate fallbacks must
+// not mistake the episodes for a play-all or for copies of each other.
+func TestPrefillTVKeepsEpisodesThatShareCellNumbers(t *testing.T) {
+	disc := domain.DiscInfo{Titles: []domain.TitleInfo{
+		title("C1", 95.67, "1", "2", "4-6", "7", "9", "10", "11", "13-15", "16", "18",
+			"19", "20", "22-24", "25", "27", "28", "29", "31-33", "34", "36"),
+		title("D1", 23.87, "1", "2", "4-6", "7", "9", "10"),
+		title("D2", 23.68, "1", "2", "4-6", "7", "9", "10"),
+		title("D3", 24.07, "1", "2", "4-6", "7", "9", "10"),
+		title("D4", 24.05, "1", "2", "4-6", "7", "9"),
+	}}
+
+	got := roles(Prefill(disc, domain.KindTV, testConfig(), 0))
+	want := map[string]string{
+		"D1": "episode 1",
+		"D2": "episode 2",
+		"D3": "episode 3",
+		"D4": "episode 4",
+		"C1": "ignore",
+	}
+	for name, role := range want {
+		if got[name] != role {
+			t.Errorf("%s = %q, want %q", name, got[name], role)
+		}
+	}
+}
+
+// TestPrefillTVDropsARealDuplicate covers the other side of the duplicate
+// rule: two titles with the same segments and the same duration are one copy
+// of the same content, and only the first is kept.
+func TestPrefillTVDropsARealDuplicate(t *testing.T) {
+	disc := domain.DiscInfo{Titles: []domain.TitleInfo{
+		title("C1", 45, "1", "2"),
+		title("C2", 45, "1", "2"),
+		title("C3", 44, "3"),
+	}}
+
+	got := roles(Prefill(disc, domain.KindTV, testConfig(), 0))
+	want := map[string]string{
+		"C1": "episode 1",
+		"C3": "episode 2",
+		"C2": "ignore",
+	}
+	for name, role := range want {
+		if got[name] != role {
+			t.Errorf("%s = %q, want %q", name, got[name], role)
+		}
+	}
+}
+
 // TestPrefillTVUsesThePlayAllOrder covers what the play-all is for: the source
 // file name order of the episodes is not the order the disc plays them in, and
 // the titles the play-all does not contain are extras rather than episodes.

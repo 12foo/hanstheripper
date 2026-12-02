@@ -167,7 +167,11 @@ func longest(titles []domain.TitleInfo) string {
 }
 
 // isPlayAll reports whether title contains every segment of another candidate
-// and at least one more.
+// and at least one more, and is long enough to be a play-all of it. The
+// duration guard matters on a DVD, where the cell numbers restart in every
+// title set: one episode can contain another episode's cells without being a
+// play-all of it. A play-all plays more than one part, so it is longer than a
+// part by more than the runtime tolerance.
 func isPlayAll(title domain.TitleInfo, candidates []domain.TitleInfo) bool {
 	set := segmentSet(title)
 	if len(set) == 0 {
@@ -188,7 +192,7 @@ func isPlayAll(title domain.TitleInfo, candidates []domain.TitleInfo) bool {
 				break
 			}
 		}
-		if contained {
+		if contained && title.Duration >= other.Duration+episodeTolerance(other.Duration) {
 			return true
 		}
 	}
@@ -196,15 +200,17 @@ func isPlayAll(title domain.TitleInfo, candidates []domain.TitleInfo) bool {
 }
 
 // isDuplicate reports whether a title earlier in the order already has the same
-// segment set. A title without a segment map is never a duplicate: two empty
-// maps say nothing about the content.
+// segment set and duration. A title without a segment map is never a duplicate:
+// two empty maps say nothing about the content. The duration keeps two episodes
+// apart on a DVD, where different title sets reuse the same cell numbers; a
+// real duplicate is the same content, so its duration matches.
 func isDuplicate(title domain.TitleInfo, kept []domain.TitleInfo) bool {
 	key := segmentKey(title)
 	if key == "" {
 		return false
 	}
 	for _, other := range kept {
-		if segmentKey(other) == key {
+		if segmentKey(other) == key && other.Duration == title.Duration {
 			return true
 		}
 	}

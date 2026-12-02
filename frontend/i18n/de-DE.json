@@ -191,7 +191,7 @@
   "review.prompt.title": "Was ist auf dieser Disc?",
   "review.prompt.continue": "Fortsetzung von {show}, Staffel {season}",
   "review.lookup.title": "TMDB durchsuchen",
-  "review.lookup.description": "Nutze das, wenn die Disc nicht automatisch erkannt wurde. Ein Ergebnis füllt das Formular unten vor; gespeichert wird nichts.",
+  "review.lookup.description": "Nutze das, wenn die Disc nicht automatisch erkannt wurde. Eine Suche und die Auswahl eines Ergebnisses ersetzen Titel, Jahr, Staffel und Folgenzuordnung unten; gespeichert wird erst beim Speichern der Zuordnung.",
   "review.lookup.query": "Titel",
   "review.lookup.placeholder": "Film- oder Serientitel",
   "review.lookup.search": "Suchen",

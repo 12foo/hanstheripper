@@ -92,13 +92,14 @@ export const api = {
     const query = angle ? `?angle=${encodeURIComponent(angle)}` : '';
     return request('GET', `/api/discs/${encodeURIComponent(id)}/mapping${query}`);
   },
-  // searchTMDB looks up movie and show names. The results are not stored; they
-  // only live in the form until a mapping is saved. The language is the
-  // interface language: the names come back in it, and a mapping saved from a
-  // result keeps them.
-  searchTMDB(query, language) {
+  // searchTMDB looks up movie or show names for the kind the form holds. The
+  // results are not stored; they only live in the form until a mapping is
+  // saved. The language is the interface language: the names come back in it,
+  // and a mapping saved from a result keeps them.
+  searchTMDB(query, language, kind) {
     const params = new URLSearchParams({ query });
     if (language) params.set('language', language);
+    if (kind) params.set('kind', kind);
     return request('GET', `/api/tmdb/search?${params.toString()}`);
   },
   // lookupDiscTMDB turns one selected TMDB result into a mapping suggestion.

@@ -237,6 +237,10 @@ function setKind(kind) {
   const editor = state.editor;
   if (!editor.suggestions) return;
   editor.lookup.picked = null;
+  // Earlier results belong to the other kind, so they must not stay under a
+  // form that now searches only this one.
+  editor.lookup.results = [];
+  editor.lookup.searched = false;
   editor.decision = toForm(editor.suggestions[kind === 'tv' ? 'tv' : 'movie']);
 }
 
@@ -349,10 +353,10 @@ function setEpisode(index, number) {
   title.episode = number;
 }
 
-// searchTMDB asks the server for movie and show candidates. The result is a
-// transient list in the editor; it is not stored and does not change the disc.
-// The interface language goes along, so the names in the list are the ones the
-// operator can read, and the ones a saved mapping will store.
+// searchTMDB asks the server for candidates of the kind the form holds. The
+// result is a transient list in the editor; it is not stored and does not
+// change the disc. The interface language goes along, so the names in the list
+// are the ones the operator can read, and the ones a saved mapping will store.
 function searchTMDB() {
   const editor = state.editor;
   const query = editor.lookup.query.trim();
@@ -365,7 +369,7 @@ function searchTMDB() {
   editor.lookup.searched = false;
 
   api
-    .searchTMDB(query, language())
+    .searchTMDB(query, language(), editor.decision.kind)
     .then((result) => {
       if (!state.editor || state.editor.discId !== editor.discId) return;
       editor.lookup.results = result.results || [];
@@ -395,6 +399,10 @@ function pickTMDB(result) {
   editor.lookup.error = null;
   editor.lookup.notes = [];
   editor.lookup.picked = result;
+  // A chosen result closes the dropdown. If the lookup fails, the operator
+  // searches again instead of looking at a list that is no longer current.
+  editor.lookup.results = [];
+  editor.lookup.searched = false;
 
   api
     .lookupDiscTMDB(editor.discId, {
@@ -602,72 +610,79 @@ function lookupView(editor) {
   const lookup = editor.lookup;
 
   return m(
-    Disclosure,
-    {
-      summary: t('review.lookup.title'),
-      open: !editor.decision.title || lookup.notes.length > 0 || Boolean(lookup.error),
-    },
-    [
-      m('p', { class: 'mapping__lookup-description' }, t('review.lookup.description')),
-      m('div', { class: 'mapping__lookup-row' }, [
-        m(Field, { id: 'tmdb-query', label: t('review.lookup.query') }, [
-          m(TextInput, {
-            id: 'tmdb-query',
-            value: lookup.query,
-            placeholder: t('review.lookup.placeholder'),
-            oninput: (value) => {
-              lookup.query = value;
-            },
-          }),
-        ]),
-        m(
-          Button,
-          { variant: 'secondary', disabled: lookup.loading, onclick: searchTMDB },
-          lookup.loading ? t('review.lookup.searching') : t('review.lookup.search'),
-        ),
-      ]),
-      lookup.error
-        ? m(Banner, { kind: 'danger', title: t('review.lookup.failed') }, [
-            m('p', {}, lookup.error.message),
-            lookup.error.data && lookup.error.data.problems
-              ? m(ProblemList, { problems: lookup.error.data.problems })
-              : null,
-          ])
-        : null,
-      lookup.notes.length
-        ? m(
-            Banner,
-            { kind: 'info', title: t('review.lookup.notesTitle') },
+    'div',
+    { class: 'mapping__lookup' },
+    m(
+      Disclosure,
+      {
+        summary: t('review.lookup.title'),
+        open: !editor.decision.title || lookup.notes.length > 0 || Boolean(lookup.error),
+      },
+      [
+        m('p', { class: 'mapping__lookup-description' }, t('review.lookup.description')),
+        m('div', { class: 'mapping__search' }, [
+          m('div', { class: 'mapping__lookup-row' }, [
+            m(Field, { id: 'tmdb-query', label: t('review.lookup.query') }, [
+              m(TextInput, {
+                id: 'tmdb-query',
+                value: lookup.query,
+                placeholder: t('review.lookup.placeholder'),
+                oninput: (value) => {
+                  lookup.query = value;
+                },
+              }),
+            ]),
             m(
-              'ul',
-              { class: 'mapping__notes' },
-              lookup.notes.map((note, index) => m('li', { key: index }, note)),
+              Button,
+              { variant: 'secondary', disabled: lookup.loading, onclick: searchTMDB },
+              lookup.loading ? t('review.lookup.searching') : t('review.lookup.search'),
             ),
-          )
-        : null,
-      lookup.results.length
-        ? m(
-            'ul',
-            { class: 'mapping__results' },
-            lookup.results.map((result) =>
-              m('li', { key: `${result.kind}-${result.tmdb_id}`, class: 'mapping__result' }, [
-                m('div', { class: 'mapping__result-text' }, [
-                  m('strong', {}, result.title || t('review.lookup.untitled')),
-                  result.year ? m('span', { class: 'muted' }, ` (${result.year})`) : null,
-                  m(
-                    'span',
-                    { class: 'mapping__result-kind' },
-                    t(result.kind === 'tv' ? 'review.kind.tv' : 'review.kind.movie'),
-                  ),
-                ]),
-                m(Button, { onclick: () => pickTMDB(result) }, t('review.lookup.use')),
-              ]),
-            ),
-          )
-        : lookup.searched && !lookup.loading
+          ]),
+          lookup.results.length
+            ? m(
+                'ul',
+                { class: 'mapping__results' },
+                lookup.results.map((result) =>
+                  m('li', { key: `${result.kind}-${result.tmdb_id}`, class: 'mapping__result' }, [
+                    m('div', { class: 'mapping__result-text' }, [
+                      m('strong', {}, result.title || t('review.lookup.untitled')),
+                      result.year ? m('span', { class: 'muted' }, ` (${result.year})`) : null,
+                      m(
+                        'span',
+                        { class: 'mapping__result-kind' },
+                        t(result.kind === 'tv' ? 'review.kind.tv' : 'review.kind.movie'),
+                      ),
+                    ]),
+                    m(Button, { onclick: () => pickTMDB(result) }, t('review.lookup.use')),
+                  ]),
+                ),
+              )
+            : null,
+        ]),
+        lookup.error
+          ? m(Banner, { kind: 'danger', title: t('review.lookup.failed') }, [
+              m('p', {}, lookup.error.message),
+              lookup.error.data && lookup.error.data.problems
+                ? m(ProblemList, { problems: lookup.error.data.problems })
+                : null,
+            ])
+          : null,
+        lookup.notes.length
+          ? m(
+              Banner,
+              { kind: 'info', title: t('review.lookup.notesTitle') },
+              m(
+                'ul',
+                { class: 'mapping__notes' },
+                lookup.notes.map((note, index) => m('li', { key: index }, note)),
+              ),
+            )
+          : null,
+        lookup.searched && !lookup.loading && lookup.results.length === 0
           ? m('p', { class: 'muted' }, t('review.lookup.noResults'))
           : null,
-    ],
+      ],
+    ),
   );
 }
 

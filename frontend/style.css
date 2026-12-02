@@ -1024,6 +1024,18 @@ p {
   border-top: 1px solid var(--border);
 }
 
+/* The TMDB search is the exception on an automatically identified disc, so it
+ * sits in its own soft panel instead of looking like the next field. */
+.mapping__lookup {
+  position: relative;
+  z-index: 2;
+  margin-bottom: 18px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+
 .mapping__lookup-description {
   margin: 0 0 12px;
   color: var(--muted);
@@ -1035,6 +1047,10 @@ p {
   margin: 0;
   font-size: 15px;
   font-weight: 620;
+}
+
+.mapping__search {
+  position: relative;
 }
 
 .mapping__lookup-row {
@@ -1049,25 +1065,41 @@ p {
   margin: 0;
 }
 
+/* The result list floats over the form instead of pushing it down. The form
+ * stays where the operator left it while a search answers. */
 .mapping__results {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 6px);
+  left: 0;
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  margin: 12px 0 0;
-  padding: 0;
+  gap: 2px;
+  width: 100%;
+  max-height: min(340px, 55vh);
+  margin: 0;
+  padding: 5px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   list-style: none;
-}
-
-.mapping__result {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 8px 10px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+.mapping__result {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 10px;
+  border-radius: 6px;
+}
+
+.mapping__result:hover,
+.mapping__result:focus-within {
+  background: var(--surface-2);
 }
 
 .mapping__result-text {
@@ -1075,6 +1107,7 @@ p {
   flex-wrap: wrap;
   align-items: baseline;
   gap: 6px;
+  min-width: 0;
 }
 
 .mapping__result-kind {

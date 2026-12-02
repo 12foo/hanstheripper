@@ -20,6 +20,7 @@ import {
   Button,
   Card,
   DiscCard,
+  Disclosure,
   EmptyState,
   Field,
   Layout,
@@ -31,7 +32,6 @@ import {
   TextInput,
   TrackChips,
   formatDuration,
-  formatSize,
 } from './ui_components.js';
 
 const state = {
@@ -307,16 +307,88 @@ function save() {
 
 const nextYear = () => new Date().getFullYear() + 1;
 
-function mappingTable(decision) {
-  const isTV = decision.kind === 'tv';
+// splitTitles divides the decisions into the titles the operator maps and the
+// ones the disc will not rip. The threshold is the server's min_title_seconds,
+// so the split agrees with what the prefill ignored. A title that already has
+// a role is never folded away: a stored decision must not hide behind a fold.
+function splitTitles(editor, decision) {
+  const minSeconds = (editor.suggestions && editor.suggestions.min_title_seconds) || 0;
+  const minimum = minSeconds * 1000;
 
+  const rows = [];
+  const folded = [];
+  decision.titles.forEach((title, index) => {
+    const row = { title, index };
+    const duration = titleDuration(title.source_file_name) || 0;
+    if (title.role !== 'ignore' || duration >= minimum) rows.push(row);
+    else folded.push(row);
+  });
+  return { rows, folded, minimum };
+}
+
+// assignmentCell is the one control of a row: which episode the title is, or
+// which role it has. It is kept next to the facts rather than in a second
+// form, so a row reads as one decision.
+function assignmentCell(title, index, isTV) {
+  if (!isTV) {
+    return m(Select, {
+      id: `role-${index}`,
+      label: t('titles.role'),
+      value: title.role,
+      options: [
+        { value: 'main', label: t('role.main') },
+        { value: 'ignore', label: t('role.ignore') },
+      ],
+      onchange: (value) => {
+        if (value === 'main') setMovieMain(index);
+        else title.role = 'ignore';
+      },
+    });
+  }
+
+  return m('div', { class: 'mapping__episode' }, [
+    m(NumberInput, {
+      id: `episode-${index}`,
+      value: title.role === 'episode' ? title.episode : null,
+      min: 1,
+      placeholder: t('review.field.episodePlaceholder'),
+      onchange: (value) => setEpisode(index, value),
+    }),
+    title.role === 'episode'
+      ? m(TextInput, {
+          id: `episode-title-${index}`,
+          value: title.episode_title,
+          placeholder: t('review.field.episodeTitlePlaceholder'),
+          oninput: (value) => {
+            title.episode_title = value;
+          },
+        })
+      : null,
+  ]);
+}
+
+// mappingRow shows one title: what it is, how long it runs, which streams the
+// configuration keeps, and what it becomes. The size is left out on purpose;
+// it says nothing about which title is which and only widens the table.
+function mappingRow(row, isTV) {
+  const title = row.title;
+  const name = title.source_file_name;
+
+  return m('tr', { key: name }, [
+    m('td', { class: 'table__mono' }, name),
+    m('td', { class: 'table__number' }, formatDuration(titleDuration(name))),
+    m('td', { class: 'mapping__streams' }, m(TrackChips, { tracks: titleTracks(name) })),
+    m('td', { class: 'mapping__assign' }, assignmentCell(title, row.index, isTV)),
+  ]);
+}
+
+function mappingTable(rows, isTV) {
   return m('div', { class: 'table-wrap' }, [
     m('table', { class: 'table table--mapping' }, [
       m('thead', {}, [
         m('tr', {}, [
           m('th', {}, t('titles.source')),
           m('th', { class: 'table__number' }, t('titles.duration')),
-          m('th', { class: 'table__number' }, t('titles.size')),
           m('th', {}, t('titles.tracks')),
           m('th', {}, isTV ? t('review.column.episode') : t('titles.role')),
         ]),
@@ -324,58 +396,23 @@ function mappingTable(decision) {
       m(
         'tbody',
         {},
-        decision.titles.map((title, index) =>
-          m('tr', { key: title.source_file_name }, [
-            m('td', { class: 'table__mono' }, title.source_file_name),
-            m('td', { class: 'table__number' }, formatDuration(titleDuration(title.source_file_name))),
-            m('td', { class: 'table__number' }, formatSize(titleSize(title.source_file_name))),
-            m('td', {}, m(TrackChips, { tracks: titleTracks(title.source_file_name) })),
-            m(
-              'td',
-              {},
-              isTV
-                ? m('div', { class: 'mapping__episode' }, [
-                    m(NumberInput, {
-                      id: `episode-${index}`,
-                      value: title.role === 'episode' ? title.episode : null,
-                      min: 1,
-                      placeholder: t('review.field.episodePlaceholder'),
-                      onchange: (value) => setEpisode(index, value),
-                    }),
-                    title.role === 'episode'
-                      ? m(TextInput, {
-                          id: `episode-title-${index}`,
-                          value: title.episode_title,
-                          placeholder: t('review.field.episodeTitlePlaceholder'),
-                          oninput: (value) => {
-                            title.episode_title = value;
-                          },
-                        })
-                      : null,
-                  ])
-                : m(Select, {
-                    id: `role-${index}`,
-                    label: t('titles.role'),
-                    value: title.role,
-                    options: [
-                      { value: 'main', label: t('role.main') },
-                      { value: 'ignore', label: t('role.ignore') },
-                    ],
-                    onchange: (value) => {
-                      if (value === 'main') setMovieMain(index);
-                      else title.role = 'ignore';
-                    },
-                  }),
-            ),
-          ]),
-        ),
+        rows.map((row) => mappingRow(row, isTV)),
       ),
     ]),
   ]);
 }
 
+// foldedSummary is the line that opens the fold. One title and several titles
+// are separate texts because a count in front of a plural noun reads wrong in
+// both languages once the count is one.
+function foldedSummary(count, minimum) {
+  const duration = formatDuration(minimum);
+  if (count === 1) return t('review.folded.one', { duration });
+  return t('review.folded.summary', { count, duration });
+}
+
 // The form edits the decision, not the disc, so the facts a decision does not
-// carry (durations, sizes, streams) are read from the disc the form belongs to.
+// carry (durations, streams) are read from the disc the form belongs to.
 function currentDisc() {
   const editor = state.editor;
   if (!editor) return null;
@@ -389,77 +426,87 @@ function titleFact(sourceName) {
 }
 
 const titleDuration = (sourceName) => (titleFact(sourceName) || {}).duration_ms;
-const titleSize = (sourceName) => (titleFact(sourceName) || {}).size_bytes;
 const titleTracks = (sourceName) => (titleFact(sourceName) || {}).tracks;
 
 // lookupView is the fallback for a disc the automatic lookup left in review.
 // A search result only fills the form; it is saved when the operator saves
 // the mapping, so an unsuccessful pick leaves nothing behind.
+//
+// The search is the first thing on the form while the disc has no title, and
+// folds away once the prefill named one: the operator maps from the suggestion
+// in that case, and the search is the exception. It opens by itself again when
+// the lookup has something to say.
 function lookupView(editor) {
   const lookup = editor.lookup;
 
-  return m('div', { class: 'mapping__lookup' }, [
-    m('h3', { class: 'mapping__lookup-title' }, t('review.lookup.title')),
-    m('p', { class: 'mapping__lookup-description' }, t('review.lookup.description')),
-    m('div', { class: 'mapping__lookup-row' }, [
-      m(Field, { id: 'tmdb-query', label: t('review.lookup.query') }, [
-        m(TextInput, {
-          id: 'tmdb-query',
-          value: lookup.query,
-          placeholder: t('review.lookup.placeholder'),
-          oninput: (value) => {
-            lookup.query = value;
-          },
-        }),
+  return m(
+    Disclosure,
+    {
+      summary: t('review.lookup.title'),
+      open: !editor.decision.title || lookup.notes.length > 0 || Boolean(lookup.error),
+    },
+    [
+      m('p', { class: 'mapping__lookup-description' }, t('review.lookup.description')),
+      m('div', { class: 'mapping__lookup-row' }, [
+        m(Field, { id: 'tmdb-query', label: t('review.lookup.query') }, [
+          m(TextInput, {
+            id: 'tmdb-query',
+            value: lookup.query,
+            placeholder: t('review.lookup.placeholder'),
+            oninput: (value) => {
+              lookup.query = value;
+            },
+          }),
+        ]),
+        m(
+          Button,
+          { variant: 'secondary', disabled: lookup.loading, onclick: searchTMDB },
+          lookup.loading ? t('review.lookup.searching') : t('review.lookup.search'),
+        ),
       ]),
-      m(
-        Button,
-        { variant: 'secondary', disabled: lookup.loading, onclick: searchTMDB },
-        lookup.loading ? t('review.lookup.searching') : t('review.lookup.search'),
-      ),
-    ]),
-    lookup.error
-      ? m(Banner, { kind: 'danger', title: t('review.lookup.failed') }, [
-          m('p', {}, lookup.error.message),
-          lookup.error.data && lookup.error.data.problems
-            ? m(ProblemList, { problems: lookup.error.data.problems })
-            : null,
-        ])
-      : null,
-    lookup.notes.length
-      ? m(
-          Banner,
-          { kind: 'info', title: t('review.lookup.notesTitle') },
-          m(
-            'ul',
-            { class: 'mapping__notes' },
-            lookup.notes.map((note, index) => m('li', { key: index }, note)),
-          ),
-        )
-      : null,
-    lookup.results.length
-      ? m(
-          'ul',
-          { class: 'mapping__results' },
-          lookup.results.map((result) =>
-            m('li', { key: `${result.kind}-${result.tmdb_id}`, class: 'mapping__result' }, [
-              m('div', { class: 'mapping__result-text' }, [
-                m('strong', {}, result.title || t('review.lookup.untitled')),
-                result.year ? m('span', { class: 'muted' }, ` (${result.year})`) : null,
-                m(
-                  'span',
-                  { class: 'mapping__result-kind' },
-                  t(result.kind === 'tv' ? 'review.kind.tv' : 'review.kind.movie'),
-                ),
-              ]),
-              m(Button, { onclick: () => pickTMDB(result) }, t('review.lookup.use')),
-            ]),
-          ),
-        )
-      : lookup.searched && !lookup.loading
-        ? m('p', { class: 'muted' }, t('review.lookup.noResults'))
+      lookup.error
+        ? m(Banner, { kind: 'danger', title: t('review.lookup.failed') }, [
+            m('p', {}, lookup.error.message),
+            lookup.error.data && lookup.error.data.problems
+              ? m(ProblemList, { problems: lookup.error.data.problems })
+              : null,
+          ])
         : null,
-  ]);
+      lookup.notes.length
+        ? m(
+            Banner,
+            { kind: 'info', title: t('review.lookup.notesTitle') },
+            m(
+              'ul',
+              { class: 'mapping__notes' },
+              lookup.notes.map((note, index) => m('li', { key: index }, note)),
+            ),
+          )
+        : null,
+      lookup.results.length
+        ? m(
+            'ul',
+            { class: 'mapping__results' },
+            lookup.results.map((result) =>
+              m('li', { key: `${result.kind}-${result.tmdb_id}`, class: 'mapping__result' }, [
+                m('div', { class: 'mapping__result-text' }, [
+                  m('strong', {}, result.title || t('review.lookup.untitled')),
+                  result.year ? m('span', { class: 'muted' }, ` (${result.year})`) : null,
+                  m(
+                    'span',
+                    { class: 'mapping__result-kind' },
+                    t(result.kind === 'tv' ? 'review.kind.tv' : 'review.kind.movie'),
+                  ),
+                ]),
+                m(Button, { onclick: () => pickTMDB(result) }, t('review.lookup.use')),
+              ]),
+            ),
+          )
+        : lookup.searched && !lookup.loading
+          ? m('p', { class: 'muted' }, t('review.lookup.noResults'))
+          : null,
+    ],
+  );
 }
 
 function editorView() {
@@ -481,6 +528,7 @@ function editorView() {
 
   const decision = editor.decision;
   const isTV = decision.kind === 'tv';
+  const { rows, folded, minimum } = splitTitles(editor, decision);
 
   return m('div', { class: 'mapping' }, [
     lookupView(editor),
@@ -547,7 +595,19 @@ function editorView() {
       ? m(Banner, { kind: 'danger', title: t('review.problems.title') }, m(ProblemList, { problems: editor.problems }))
       : null,
 
-    mappingTable(decision),
+    rows.length ? mappingTable(rows, isTV) : null,
+    folded.length
+      ? m(
+          Disclosure,
+          {
+            // Without a rippable title the fold is the whole table, so it
+            // starts open rather than showing an empty form.
+            open: rows.length === 0,
+            summary: foldedSummary(folded.length, minimum),
+          },
+          mappingTable(folded, isTV),
+        )
+      : null,
 
     m('div', { class: 'mapping__actions' }, [
       m(

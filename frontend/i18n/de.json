@@ -208,6 +208,8 @@
   "review.field.episodePlaceholder": "leer = ignorieren",
   "review.field.episodeTitlePlaceholder": "Folgentitel (optional)",
   "review.column.episode": "Folge",
+  "review.folded.one": "1 Titel unter {duration} (wird nicht gerippt)",
+  "review.folded.summary": "{count} Titel unter {duration} (werden nicht gerippt)",
   "review.problems.title": "So kann die Disc nicht gerippt werden",
   "review.save": "Zuordnung speichern",
   "review.saving": "Wird gespeichert…",

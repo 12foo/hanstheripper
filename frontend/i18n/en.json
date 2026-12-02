@@ -208,6 +208,8 @@
   "review.field.episodePlaceholder": "empty = ignore",
   "review.field.episodeTitlePlaceholder": "Episode title (optional)",
   "review.column.episode": "Episode",
+  "review.folded.one": "1 title under {duration} (not ripped)",
+  "review.folded.summary": "{count} titles under {duration} (not ripped)",
   "review.problems.title": "This disc cannot be ripped as it stands",
   "review.save": "Save the mapping",
   "review.saving": "Saving…",

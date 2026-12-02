@@ -224,6 +224,16 @@ The review view handles the discs that the metadata lookup did not resolve. It a
 the disc holds a movie or a television season and turns the answer into title roles, episode
 numbers, and library paths.
 
+The form shows the titles that can become library files, one row per title, with only what
+the decision needs: the source name, the duration, the streams the selection rule keeps, and
+the episode number or the role. The size is not shown, because it says nothing about which
+title is which and only widens the table. Titles shorter than `min_title_seconds` are folded
+away beneath the table, because the disc never rips them and they would otherwise outnumber
+the rows that matter; the threshold travels with the suggestion so that the client does not
+repeat it, and a title that already has a role is never folded away, so a stored decision
+cannot hide. The TMDB search is the first block of the form while the disc has no title and
+folds away once the prefill named one; it opens again when a lookup returns notes.
+
 For a movie, the decision needs a title, a year, and exactly one main feature. Every other
 title is ignored. For a television disc, it needs a show name, the year the show started, a
 season, and at least one episode with a unique episode number. A title without an episode

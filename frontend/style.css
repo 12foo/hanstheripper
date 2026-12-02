@@ -1024,23 +1024,11 @@ p {
   border-top: 1px solid var(--border);
 }
 
-.mapping__lookup {
-  margin-bottom: 18px;
-  padding: 14px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--surface-2);
-}
-
-.mapping__lookup-title {
-  margin: 0 0 4px;
-  font-size: 15px;
-}
-
 .mapping__lookup-description {
   margin: 0 0 12px;
   color: var(--muted);
   font-size: 14px;
+  max-width: 70ch;
 }
 
 .mapping__lookup-row {
@@ -1095,9 +1083,11 @@ p {
   padding-left: 18px;
 }
 
+/* Two columns on a tablet and four on a wide screen, so the four fields of a
+ * disc never break into a row of three and a stray fourth. */
 .mapping__fields {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
   gap: 14px;
 }
 
@@ -1110,6 +1100,21 @@ p {
 
 .table--mapping td {
   vertical-align: middle;
+}
+
+/* The two columns the operator works in keep their width, so that the stream
+ * chips do not squeeze them and the assignment controls stay under the
+ * finger. The rest of the table takes what is left. */
+.mapping__streams {
+  min-width: 150px;
+}
+
+.mapping__assign {
+  min-width: 230px;
+}
+
+.disclosure__body .table-wrap {
+  margin-top: 0;
 }
 
 .mapping__episode {
@@ -1169,6 +1174,30 @@ p {
 
   .form-actions .btn {
     width: 100%;
+  }
+}
+
+/* A finger is less precise than a mouse pointer, and a tablet is the screen
+ * this interface is used from in the room with the drive. The controls get a
+ * height that is comfortable to hit; the desktop layout is unchanged. */
+@media (pointer: coarse) {
+  .input,
+  .select,
+  .btn {
+    min-height: 44px;
+  }
+
+  .mapping__episode .input:first-child {
+    width: 11ch;
+  }
+
+  .disclosure__summary {
+    min-height: 44px;
+    align-items: center;
+  }
+
+  .disclosure__marker {
+    margin-top: 0;
   }
 }
 

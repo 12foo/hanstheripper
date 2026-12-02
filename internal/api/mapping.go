@@ -43,6 +43,11 @@ type suggestionData struct {
 	Movie   decisionData  `json:"movie"`
 	TV      decisionData  `json:"tv"`
 	Current *decisionData `json:"current"`
+	// MinTitleSeconds is the length below which a title is never ripped. The
+	// form folds those titles away, so that the operator sees the ones that
+	// can become library files. The threshold is sent here instead of being
+	// repeated in the client, because the prefill uses the same value.
+	MinTitleSeconds int `json:"min_title_seconds"`
 }
 
 func decisionToData(decision mapping.Decision) decisionData {
@@ -110,8 +115,9 @@ func (s *server) getDiscMapping(w http.ResponseWriter, r *http.Request) {
 	info := discInfoFrom(*disc, titles)
 	cfg := s.currentConfig()
 	suggestions := suggestionData{
-		Movie: decisionToData(mapping.Prefill(info, domain.KindMovie, cfg)),
-		TV:    decisionToData(mapping.Prefill(info, domain.KindTV, cfg)),
+		Movie:           decisionToData(mapping.Prefill(info, domain.KindMovie, cfg)),
+		TV:              decisionToData(mapping.Prefill(info, domain.KindTV, cfg)),
+		MinTitleSeconds: cfg.MinTitleSeconds,
 	}
 	if current, ok := storedDecision(*disc, titles); ok {
 		suggestions.Current = &current

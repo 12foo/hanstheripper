@@ -168,6 +168,11 @@ func TestGetMappingSuggestions(t *testing.T) {
 	if suggestions.Current != nil {
 		t.Errorf("current = %+v, want none before the disc is mapped", suggestions.Current)
 	}
+	// The form folds the titles this length keeps out of the rip, so the
+	// threshold has to travel with the suggestion.
+	if suggestions.MinTitleSeconds != config.Default().MinTitleSeconds {
+		t.Errorf("min_title_seconds = %d, want %d", suggestions.MinTitleSeconds, config.Default().MinTitleSeconds)
+	}
 }
 
 func assertDecision(t *testing.T, decision decisionData, sourceName, role string, episode int) {

@@ -992,11 +992,17 @@ p {
   overflow-wrap: anywhere;
 }
 
+.progress-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+
 .progress {
-  width: 100%;
+  flex: 1;
   min-width: 60px;
   height: 4px;
-  margin-top: 4px;
   overflow: hidden;
   background: var(--surface-2);
   border-radius: 999px;
@@ -1007,6 +1013,14 @@ p {
   background: var(--accent);
   border-radius: inherit;
   transition: width 200ms linear;
+}
+
+.progress__percent {
+  min-width: 4ch;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
 }
 
 /* --- mapping ------------------------------------------------------------- */

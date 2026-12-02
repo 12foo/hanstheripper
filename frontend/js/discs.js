@@ -348,7 +348,7 @@ function attentionCard(disc) {
   if (!needsDecision(disc)) {
     return m(
       DiscCard,
-      { key: disc.id, disc, progress: state.progress },
+      { key: disc.id, disc, progress: state.progress, producedOnly: true },
       discActions(disc),
     );
   }
@@ -385,7 +385,11 @@ function discList(discs) {
 
   return m('div', { class: 'stack' }, [
     ...running.map((disc) =>
-      m(DiscCard, { key: disc.id, disc, progress: state.progress }, discActions(disc)),
+      m(
+        DiscCard,
+        { key: disc.id, disc, progress: state.progress, producedOnly: true },
+        discActions(disc),
+      ),
     ),
     ...attention.map(attentionCard),
   ]);

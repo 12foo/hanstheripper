@@ -194,17 +194,20 @@ export const ProgressBar = {
     const fraction = Math.max(0, Math.min(1, attrs.fraction || 0));
     const percent = Math.round(fraction * 100);
 
-    return m(
-      'div',
-      {
-        class: 'progress',
-        role: 'progressbar',
-        'aria-valuemin': 0,
-        'aria-valuemax': 100,
-        'aria-valuenow': percent,
-      },
-      m('div', { class: 'progress__bar', style: { width: `${percent}%` } }),
-    );
+    return m('div', { class: 'progress-line' }, [
+      m(
+        'div',
+        {
+          class: 'progress',
+          role: 'progressbar',
+          'aria-valuemin': 0,
+          'aria-valuemax': 100,
+          'aria-valuenow': percent,
+        },
+        m('div', { class: 'progress__bar', style: { width: `${percent}%` } }),
+      ),
+      m('span', { class: 'progress__percent' }, `${percent}%`),
+    ]);
   },
 };
 
@@ -730,9 +733,15 @@ export const TrackChips = {
 // the operator reads this table to check which title is which, not to find a
 // file. The path is in the cell's title attribute for the case where it is
 // needed.
+//
+// producedOnly narrows the table to the titles the pipeline will rip and drops
+// the stream columns. The dashboard uses it for the discs in progress, where
+// the ignored titles and their tracks are noise.
 export const TitleTable = {
   view: ({ attrs }) => {
-    const titles = attrs.titles || [];
+    const titles = (attrs.titles || []).filter(
+      (title) => !attrs.producedOnly || title.role === 'main' || title.role === 'episode',
+    );
     const progress = attrs.progress || {};
     if (titles.length === 0) {
       return m('p', { class: 'muted' }, t('titles.empty'));
@@ -746,8 +755,8 @@ export const TitleTable = {
             m('th', { class: 'table__number' }, t('titles.duration')),
             m('th', { class: 'table__number' }, t('titles.size')),
             m('th', { class: 'table__number' }, t('titles.chapters')),
-            m('th', {}, t('titles.audio')),
-            m('th', {}, t('titles.subtitle')),
+            attrs.producedOnly ? null : m('th', {}, t('titles.audio')),
+            attrs.producedOnly ? null : m('th', {}, t('titles.subtitle')),
             m('th', {}, t('titles.role')),
             m('th', {}, t('titles.state')),
             m('th', {}, t('titles.progress')),
@@ -774,8 +783,12 @@ export const TitleTable = {
                 m('td', { class: 'table__number' }, formatDuration(title.duration_ms)),
                 m('td', { class: 'table__number' }, formatSize(title.size_bytes)),
                 m('td', { class: 'table__number' }, String(title.chapters || 0)),
-                m('td', {}, m(TrackChips, { kind: 'audio', tracks: title.tracks })),
-                m('td', {}, m(TrackChips, { kind: 'subtitle', tracks: title.tracks })),
+                attrs.producedOnly
+                  ? null
+                  : m('td', {}, m(TrackChips, { kind: 'audio', tracks: title.tracks })),
+                attrs.producedOnly
+                  ? null
+                  : m('td', {}, m(TrackChips, { kind: 'subtitle', tracks: title.tracks })),
                 m('td', {}, m(Badge, { kind: title.role === 'unknown' ? 'warning' : 'neutral' }, roleText(title))),
                 m('td', {}, titleState(title)),
                 m('td', {}, [
@@ -959,10 +972,11 @@ function missingMapping(titles) {
   ]);
 }
 
-// DiscCard is one disc with its titles. It is used by the dashboard and by
-// the review list, so it takes no actions of its own. hideTitles lets a view
-// show its own content in place of the read-only title list; the review list
-// uses it for the mapping summary and the mapping form.
+// DiscCard is one disc with its titles. It is used by the dashboard, the
+// review list, and the history, so it takes no actions of its own. hideTitles
+// lets a view show its own content in place of the read-only title list; the
+// review list uses it for the mapping summary and the mapping form.
+// producedOnly narrows the title list to the titles that will be ripped.
 export const DiscCard = {
   view: ({ attrs, children }) => {
     const disc = attrs.disc;
@@ -989,7 +1003,11 @@ export const DiscCard = {
         ]),
       ]),
       children || null,
-      attrs.hideTitles ? null : m(TitleTable, { titles: disc.titles, progress: attrs.progress }),
+      attrs.hideTitles ? null : m(TitleTable, {
+        titles: disc.titles,
+        progress: attrs.progress,
+        producedOnly: attrs.producedOnly,
+      }),
     ]);
   },
 };

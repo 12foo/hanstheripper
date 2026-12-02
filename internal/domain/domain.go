@@ -162,9 +162,10 @@ type DiscInfo struct {
 
 // TitleInfo is one title (one playlist or PGC) as MakeMKV reports it.
 type TitleInfo struct {
-	// Index is MakeMKV's title index. It is only valid for the info run that
-	// produced it, because it shifts when the minimum title length setting
-	// changes. It is never an identifier; SourceFileName is.
+	// Index is MakeMKV's title index from the info run that produced this
+	// report. It shifts with the MakeMKV version and the minimum title length,
+	// so it is not an identifier; SourceFileName is. The rip stage rips by it
+	// and verifies the result against the duration below.
 	Index int
 	// SourceFileName is the playlist name on Blu-ray or the PGC identifier on
 	// DVD. It is stable for the same disc.

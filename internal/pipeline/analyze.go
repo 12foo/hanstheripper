@@ -10,7 +10,6 @@ import (
 	"hanstheripper/internal/discid"
 	"hanstheripper/internal/domain"
 	"hanstheripper/internal/event"
-	"hanstheripper/internal/makemkv"
 	"hanstheripper/internal/store"
 )
 
@@ -235,18 +234,6 @@ func (w *analyzer) scan(ctx context.Context) error {
 	created, err := w.app.deps.Store.SaveScan(ctx, disc, titles)
 	if err != nil {
 		return w.app.scanFailed(err)
-	}
-
-	// MakeMKV's numeric title index is the only handle its rip command takes,
-	// and it belongs to the run that produced it, so it stays in memory and is
-	// never stored. Remembering this run's map lets the rip stage use it
-	// instead of reading the same unchanged disc again. The entry is dropped
-	// when the disc leaves the drive.
-	if indexes, err := makemkv.IndexMap(info); err != nil {
-		w.app.log.Warn("the title list cannot resolve rip indices",
-			"disc", disc.ID, "error", err)
-	} else {
-		w.app.rememberTitleIndexMap(disc.ID, indexes)
 	}
 	// The rip worker works only on the disc that is actually in the drive.
 	// A known disc inserted again is current too: its earlier rips may still

@@ -388,8 +388,8 @@ Important invariants:
 - `info_json` is kept so the interface can show chapters, segment maps, and streams without
   reading a log.
 - The MakeMKV title index inside `info_json` is not an identifier: the source file name is.
-  The index is used only for the disc that is in the drive. The analysis run's map is reused
-  by the rip of the same insertion and is dropped when the disc leaves the drive.
+  The rip stage resolves the index from the stored report, so a scanned disc is not read again,
+  and it verifies the result against the duration the report names.
 
 ## State machines
 
@@ -478,12 +478,11 @@ Encoding and publishing continue in the background, so the operator can insert t
 ## Rip stage
 
 Before the first rip of a disc, the server writes the MakeMKV settings and resolves the map
-from source file name to title index. The map is the one the analysis run recorded, so a disc
-that has just been scanned is not read again. An info pass is run only when no map is known:
-after a restart, or when the analysis run recognised a disc by its hash without reading its
-titles. The map lives in memory and is dropped when the disc leaves the drive, because
-MakeMKV's title index belongs to the run that produced it. A duplicate source file name fails
-the rip with an error that names it; the system does not pick one arbitrarily.
+from source file name to title index from the title report the analysis run stored. A disc
+that has been scanned is therefore not read again. The disc is read once when the stored
+titles carry no report, and the resulting map is kept in memory for the remaining titles of
+that insertion. A duplicate source file name fails the rip with an error that names it; the
+system does not pick one arbitrarily.
 
 Each title rips into its own directory below
 `staging/<disc_id>/titles/<title_id>/`. MakeMKV chooses the file name inside that directory,
@@ -841,8 +840,8 @@ pipeline is exercised:
 - **The kept stream set is derived, never stored.** The rule is a function of `info_json` and
   the current configuration.
 - **The MakeMKV title index is never an identifier.** Indices shift between runs and versions;
-  the source file name is the stable key. The analysis run's map is reused for the rip of the
-  same insertion, and it is never stored or carried across insertions.
+  the source file name is the stable key. The index is stored with the title report and used as
+  the rip argument, and the result is verified against the reported duration.
 - **Each rip gets its own directory.** MakeMKV chooses its own file names, so a shared
   directory would make the result ambiguous.
 - **The year is required in library paths.** Jellyfin uses it to distinguish remakes from

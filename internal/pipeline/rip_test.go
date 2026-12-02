@@ -21,9 +21,9 @@ import (
 )
 
 // ripMakeMKV reports one title list for the scan and, when the rip stage asks
-// for one, another. The rip normally does not ask: it uses the map the analysis
-// run recorded. The second list uses a different title index so that a test can
-// tell which run supplied the index.
+// for one, another. The rip normally does not ask: it resolves the index from
+// the report the scan stored. The second list uses a different title index so
+// that a test can tell which run supplied the index.
 type ripMakeMKV struct {
 	mu sync.Mutex
 
@@ -370,14 +370,10 @@ func TestRipperRipsTheMappedTitleAndEjects(t *testing.T) {
 	if got := app.currentDisc(); got != "" {
 		t.Errorf("the current disc is still %q after ejection", got)
 	}
-	if indexes := app.titleIndexMap(discID); indexes != nil {
-		t.Errorf("the title index map survived the ejection: %v", indexes)
-	}
 }
 
-// A disc that was recorded in an earlier process lifetime has no map, so the
-// rip stage reads the title list once and keeps the map for the remaining
-// titles.
+// A disc without a stored title report has no map, so the rip stage reads the
+// title list once and keeps the result for the remaining titles.
 func TestRipperReadsTheTitleListWhenNoMapIsKnown(t *testing.T) {
 	root := writeDiscTree(t)
 	scanInfo, _ := testRipInfo()

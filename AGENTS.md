@@ -138,11 +138,9 @@ screen asks the operator to choose streams.
 
 A mapped disc is ripped. Before the first title of a disc, the rip worker writes the selection
 rule into the MakeMKV settings file under `makemkv_home` and resolves the title index by source
-file name from the map the scan recorded, so the disc is not read a second time. An info pass
-of its own is run only when no map exists: after a restart, or for a disc that the scan
-recognised by its hash without reading the title list. The map is kept in memory and dropped
-when the disc leaves the drive, because MakeMKV's index belongs to the run that produced it
-and a later insertion may enumerate the same disc differently. Each title
+file name from the title report the scan stored, so the disc is not read a second time. An info
+pass of its own is run only when a stored title carries no report, and the map it produces is
+kept in memory for the remaining titles of the insertion. Each title
 is ripped into its own directory, verified with ffprobe against the duration MakeMKV reported,
 and recorded. A failure is retried up to three times before the title becomes `failed`. The rip
 loop stops claiming when the staging filesystem has no room for the largest remaining title

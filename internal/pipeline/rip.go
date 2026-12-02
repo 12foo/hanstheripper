@@ -26,11 +26,9 @@ import (
 // MakeMKV title index by source file name, runs the rip into a per-title
 // directory, verifies the result with ffprobe, and records it.
 //
-// The source-name to index map comes from the analysis run, which read the
-// same disc minutes earlier. An info run of its own is made only when no map
-// is known: after a restart, or when a disc that was recorded earlier is
-// inserted again and the analysis run recognises it by its hash without
-// reading the title list.
+// The source-name to index map is part of the stored title report of the
+// analysis run, so a disc that has been scanned is not read again. The disc is
+// read only when the stored titles carry no report.
 //
 // Ripping is serial because the drive is one resource. Once no title of the
 // disc is pending or ripping, the disc is ejected so the operator can insert
@@ -431,9 +429,10 @@ func clearRipFiles(dir string) {
 	}
 }
 
-// titleIndex resolves the MakeMKV title index for one title. The map from the
-// analysis run is used when there is one, so a disc that has been read is not
-// read again. An info run is made only when no map is known.
+// titleIndex resolves the MakeMKV title index for one title from the stored
+// report of the analysis run, so a disc that has been read is not read again.
+// When the stored titles carry no report, the disc is read once and the map is
+// kept for the remaining titles.
 func (w *ripper) titleIndex(
 	ctx context.Context,
 	cfg config.Config,
@@ -442,6 +441,13 @@ func (w *ripper) titleIndex(
 	logFile *os.File,
 ) (int, error) {
 	indexes := w.app.titleIndexMap(discID)
+	if indexes == nil {
+		stored, err := w.app.deps.Store.TitleIndexes(ctx, discID)
+		if err != nil {
+			return 0, fmt.Errorf("read the stored title indices: %w", err)
+		}
+		indexes = stored
+	}
 
 	if indexes == nil {
 		info, err := infoWithKeyRefresh(ctx, w.app, cfg, dev, logFile, cfg.InfoTimeout)

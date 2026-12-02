@@ -11,10 +11,9 @@ import (
 // MakeMKV's title index is not stable: it shifts when the minimum title
 // length setting changes, and it can differ between runs. The source file
 // name (the playlist name on Blu-ray, the PGC identifier on DVD) is stable
-// for the same disc. The index is therefore resolved by source file name from
-// a run made while the disc is in the drive, rather than carried around in
-// the database: the analysis run records its map for the rip of the same
-// insertion, and the rip stage makes its own run only when no map exists.
+// for the same disc. The analysis run stores its report with the title, so
+// the rip stage resolves the index from that report by source file name and
+// reads the disc only when the report is missing.
 //
 // A source file name that appears twice makes the mapping ambiguous, because
 // there is then no way to tell which index should be ripped. That is an

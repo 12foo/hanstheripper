@@ -202,6 +202,42 @@ func (db *DB) Titles(ctx context.Context, discID string) ([]domain.Title, error)
 	return titles, nil
 }
 
+// TitleIndexes returns the MakeMKV title index of each source file name that
+// the analysis run recorded for a disc.
+//
+// The index is part of the stored title report, so the rip stage can resolve it
+// without reading the disc again. A title without a stored report makes the
+// map unusable, because the run that produced the other indices cannot be
+// trusted to have produced that title too; nil is returned in that case and
+// the caller reads the disc. A source file name that appears twice is an
+// error, for the same reason makemkv.IndexMap refuses it: there is then no way
+// to tell which index should be ripped.
+func (db *DB) TitleIndexes(ctx context.Context, discID string) (map[string]int, error) {
+	titles, err := db.Titles(ctx, discID)
+	if err != nil {
+		return nil, err
+	}
+
+	indexes := make(map[string]int, len(titles))
+	for _, title := range titles {
+		if title.Info == nil {
+			return nil, nil
+		}
+		if title.SourceFileName == "" {
+			return nil, fmt.Errorf("store: disc %s: title %d has no source file name", discID, title.ID)
+		}
+		if previous, exists := indexes[title.SourceFileName]; exists {
+			return nil, fmt.Errorf("store: disc %s: duplicate source file name %q on title indices %d and %d",
+				discID, title.SourceFileName, previous, title.Info.Index)
+		}
+		indexes[title.SourceFileName] = title.Info.Index
+	}
+	if len(indexes) == 0 {
+		return nil, nil
+	}
+	return indexes, nil
+}
+
 // Title returns one title by id.
 func (db *DB) Title(ctx context.Context, id int64) (*domain.Title, error) {
 	row := db.sql.QueryRowContext(ctx, `SELECT `+titleColumns+` FROM titles WHERE id = ?`, id)
@@ -514,6 +550,12 @@ func jsonOrNil(value any) any {
 	}
 	encoded, err := json.Marshal(value)
 	if err != nil {
+		return nil
+	}
+	// A nil pointer inside the interface is not nil itself, but it is stored
+	// as a null value. Keeping it NULL is what lets a reader tell a missing
+	// report from a present one.
+	if string(encoded) == "null" {
 		return nil
 	}
 	return string(encoded)

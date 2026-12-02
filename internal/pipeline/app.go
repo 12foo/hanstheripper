@@ -125,11 +125,11 @@ type App struct {
 	currentMu     sync.Mutex
 	currentDiscID string
 
-	// titleIndexes holds the MakeMKV title index of each source file name for a
-	// disc that was read in this process. The analysis run records its map so
-	// that the rip stage does not read the same unchanged disc again. It is
-	// never persisted, and the entry is dropped when the disc leaves the drive,
-	// because MakeMKV's index belongs to the run that produced it.
+	// titleIndexes holds the map from source file name to MakeMKV title index
+	// that an info run produced for a disc whose stored title report carries no
+	// index. The analysis run's report is the normal source, so this cache only
+	// exists for a disc that had to be read again; it is dropped when the disc
+	// leaves the drive.
 	indexMu      sync.Mutex
 	titleIndexes map[string]map[string]int
 }
@@ -505,15 +505,14 @@ func (a *App) clearCurrentDisc() {
 	a.currentDiscID = ""
 	a.currentMu.Unlock()
 	if discID != "" {
-		// The title index belongs to the disc that was in the drive. A later
-		// insertion may enumerate the same disc differently.
+		// A map from an info run belongs to the disc that was in the drive.
 		a.forgetTitleIndexMap(discID)
 		a.deps.Bus.Publish(event.Event{Type: event.DiscChanged, DiscID: discID, At: time.Now()})
 	}
 }
 
-// rememberTitleIndexMap records the map from source file name to MakeMKV title
-// index that a run produced for a disc.
+// rememberTitleIndexMap records a map that an info run produced for a disc
+// whose stored report carries no index.
 func (a *App) rememberTitleIndexMap(discID string, indexes map[string]int) {
 	if discID == "" || len(indexes) == 0 {
 		return
@@ -526,7 +525,8 @@ func (a *App) rememberTitleIndexMap(discID string, indexes map[string]int) {
 	a.titleIndexes[discID] = indexes
 }
 
-// titleIndexMap returns the map a previous run produced for a disc, or nil.
+// titleIndexMap returns the map an earlier info run produced for a disc that
+// has no index in its stored report, or nil.
 func (a *App) titleIndexMap(discID string) map[string]int {
 	a.indexMu.Lock()
 	defer a.indexMu.Unlock()

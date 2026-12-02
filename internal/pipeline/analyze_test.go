@@ -197,11 +197,14 @@ func TestAnalyzerRecordsScannedDisc(t *testing.T) {
 		t.Errorf("analyze log path = %q, want %q", disc.AnalyzeLogPath, logPath)
 	}
 
-	// The analysis run's title indices are kept for the rip, so that the rip
-	// does not have to read the same unchanged disc again.
-	indexes := app.titleIndexMap(disc.ID)
-	if indexes == nil || indexes["C1"] != 0 || indexes["A1"] != 1 {
-		t.Errorf("the analysis run did not record the title indices: %v", indexes)
+	// The rip resolves the title index from the stored report, so the scan has
+	// to store the index with each title.
+	indexes, err := db.TitleIndexes(context.Background(), disc.ID)
+	if err != nil {
+		t.Fatalf("TitleIndexes: %v", err)
+	}
+	if indexes["C1"] != 0 || indexes["A1"] != 1 {
+		t.Errorf("the stored title indices are %v, want C1 and A1", indexes)
 	}
 }
 

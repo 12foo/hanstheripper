@@ -101,11 +101,74 @@ func TestSaveScanCreatesDiscAndTitles(t *testing.T) {
 	if titles[0].Info == nil || len(titles[0].Info.Tracks) != 2 {
 		t.Fatalf("info was not stored: %+v", titles[0].Info)
 	}
+	if titles[1].Info != nil {
+		t.Errorf("a title without a report came back with one: %+v", titles[1].Info)
+	}
 	if titles[0].Info.Tracks[1].Language != "ger" {
 		t.Fatalf("track language = %q", titles[0].Info.Tracks[1].Language)
 	}
 	if titles[0].Role != domain.RoleUnknown {
 		t.Fatalf("role = %q, want unknown", titles[0].Role)
+	}
+}
+
+// TestTitleIndexes covers the map the rip stage resolves its title index from.
+func TestTitleIndexes(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+
+	title := func(source string, index int, withReport bool) domain.Title {
+		row := domain.Title{
+			SourceFileName: source,
+			Duration:       time.Hour,
+			Role:           domain.RoleUnknown,
+			Rip:            domain.RipPending,
+			Pub:            domain.PubPending,
+		}
+		if withReport {
+			row.Info = &domain.TitleInfo{Index: index, SourceFileName: source}
+		}
+		return row
+	}
+
+	if _, err := db.SaveScan(ctx, testDisc("indexed"), []domain.Title{
+		title("C1", 0, true),
+		title("A1", 4, true),
+	}); err != nil {
+		t.Fatalf("SaveScan: %v", err)
+	}
+	indexes, err := db.TitleIndexes(ctx, "indexed")
+	if err != nil {
+		t.Fatalf("TitleIndexes: %v", err)
+	}
+	if len(indexes) != 2 || indexes["C1"] != 0 || indexes["A1"] != 4 {
+		t.Errorf("title indexes = %v, want C1=0 and A1=4", indexes)
+	}
+
+	// A title without a report makes the whole map unusable: the caller reads
+	// the disc instead of trusting a partial run.
+	if _, err := db.SaveScan(ctx, testDisc("partial"), []domain.Title{
+		title("C1", 0, true),
+		title("A1", 1, false),
+	}); err != nil {
+		t.Fatalf("SaveScan: %v", err)
+	}
+	if indexes, err = db.TitleIndexes(ctx, "partial"); err != nil {
+		t.Fatalf("TitleIndexes: %v", err)
+	}
+	if indexes != nil {
+		t.Errorf("a title without a report produced a map: %v", indexes)
+	}
+
+	// Two titles under one source name cannot be told apart.
+	if _, err := db.SaveScan(ctx, testDisc("duplicate"), []domain.Title{
+		title("C1", 0, true),
+		title("C1", 1, true),
+	}); err != nil {
+		t.Fatalf("SaveScan: %v", err)
+	}
+	if _, err := db.TitleIndexes(ctx, "duplicate"); err == nil {
+		t.Error("two titles with one source name were accepted")
 	}
 }
 

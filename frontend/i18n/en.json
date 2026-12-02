@@ -182,6 +182,8 @@
   "review.close": "Close the mapping",
   "review.loading": "Loading the suggested mapping",
   "review.loadFailed": "The suggested mapping could not be loaded",
+  "review.prompt.title": "What is on this disc?",
+  "review.prompt.continue": "Continue {show}, season {season}",
   "review.lookup.title": "Search TMDB",
   "review.lookup.description": "Use this when the disc was not identified automatically. Selecting a result prefills the form below; it does not save anything.",
   "review.lookup.query": "Title",

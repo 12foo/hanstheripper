@@ -47,6 +47,7 @@ func saveTestDisc(t *testing.T, db *store.DB, logPath string) domain.Disc {
 		State:          domain.DiscNeedsInfo,
 		Reason:         domain.ReasonMapping,
 		Kind:           domain.KindUnknown,
+		TMDBID:         603,
 		LastSeenAt:     time.Now().UTC(),
 		AnalyzeLogPath: logPath,
 	}
@@ -108,6 +109,11 @@ func TestListDiscsReturnsTitles(t *testing.T) {
 	}
 	if disc["state"] != "needs_info" || disc["state_reason"] != "mapping" {
 		t.Errorf("state = %v/%v", disc["state"], disc["state_reason"])
+	}
+	// The review view continues a show from an earlier disc, which it finds by
+	// the TMDB id of that disc.
+	if disc["tmdb_id"].(float64) != 603 {
+		t.Errorf("tmdb_id = %v, want 603", disc["tmdb_id"])
 	}
 
 	titles := disc["titles"].([]any)

@@ -39,6 +39,10 @@ const state = {
   loaded: false,
   error: null,
   discs: [],
+  // all is the whole disc list, including completed ones. The quick tap
+  // continues the show of the disc that was handled before this one, which is
+  // usually already in the history.
+  all: [],
   // editor is the open mapping form. Only one disc is edited at a time, which
   // keeps the suggestions fetch to one request and the form to one place.
   editor: null,
@@ -53,9 +57,11 @@ function refresh() {
   state.loading = true;
 
   api
-    .listDiscs('needs_info')
+    .listDiscs()
     .then((result) => {
-      state.discs = result.discs || [];
+      const all = result.discs || [];
+      state.all = all;
+      state.discs = all.filter((disc) => disc.state === 'needs_info');
       state.error = null;
       if (state.editor && !state.discs.some((disc) => disc.id === state.editor.discId)) {
         // The disc is no longer waiting for a decision, so the form has
@@ -170,6 +176,10 @@ function toggle(disc) {
     angleLoading: false,
     loading: true,
     saving: false,
+    // kindChosen is false on a disc the automatic lookup left unmapped. The
+    // form stays behind the kind prompt until the operator says what the disc
+    // holds, because a prefill for the other kind is a table to throw away.
+    kindChosen: false,
     error: null,
     problems: [],
     suggestions: null,
@@ -196,7 +206,9 @@ function toggle(disc) {
       editor.suggestions = suggestions;
       // A disc that was mapped before starts from what is stored, so that
       // reopening it after a configuration change does not throw the
-      // decisions away.
+      // decisions away. Such a disc also skips the kind prompt: the operator
+      // already said what it holds.
+      editor.kindChosen = Boolean(suggestions.current);
       editor.decision = toForm(suggestions.current || suggestions.movie);
     })
     .catch((error) => {
@@ -218,6 +230,43 @@ function setKind(kind) {
   if (!editor.suggestions) return;
   editor.lookup.picked = null;
   editor.decision = toForm(editor.suggestions[kind === 'tv' ? 'tv' : 'movie']);
+}
+
+// chooseKind applies the suggestion for the kind the operator picked. It is
+// the gate on an unmapped disc: only after this choice does the form appear.
+function chooseKind(kind) {
+  const editor = state.editor;
+  if (!editor || !editor.suggestions) return;
+  setKind(kind);
+  editor.kindChosen = true;
+}
+
+// continuationShow is the disc the quick tap continues: the most recently seen
+// disc that carries a mapped show. The list is most recent first, and a disc
+// that is not mapped as a show is skipped.
+function continuationShow(editor) {
+  return (
+    state.all.find(
+      (disc) =>
+        disc.id !== editor.discId &&
+        disc.kind === 'tv' &&
+        disc.tmdb_id > 0 &&
+        disc.season > 0,
+    ) || null
+  );
+}
+
+// continueShow maps this disc as the next one of a show the operator handled
+// before. The season comes from that disc, so the lookup continues the episode
+// list instead of claiming season one.
+function continueShow(disc) {
+  const editor = state.editor;
+  if (!editor || !editor.suggestions) return;
+  setKind('tv');
+  editor.decision.season = disc.season;
+  editor.lookup.query = disc.title || '';
+  editor.kindChosen = true;
+  pickTMDB({ kind: 'tv', tmdb_id: disc.tmdb_id });
 }
 
 // setAngle changes which angle the form maps. The disc is ripped with one
@@ -605,6 +654,33 @@ function lookupView(editor) {
   );
 }
 
+// kindPrompt is the first step on a disc the automatic lookup left unmapped.
+// The operator says what the disc holds, or taps the show they were working
+// through before; the form then opens with that prefill and the TMDB search.
+function kindPrompt(editor) {
+  const show = continuationShow(editor);
+
+  return m('div', { class: 'mapping' }, [
+    m('p', { class: 'mapping__prompt' }, t('review.prompt.title')),
+    m('div', { class: 'mapping__actions' }, [
+      m(Button, { variant: 'primary', onclick: () => chooseKind('movie') }, t('review.kind.movie')),
+      m(Button, { variant: 'primary', onclick: () => chooseKind('tv') }, t('review.kind.tv')),
+    ]),
+    show
+      ? m('div', { class: 'mapping__actions' }, [
+          m(
+            Button,
+            { onclick: () => continueShow(show) },
+            t('review.prompt.continue', {
+              show: show.title || t('disc.unnamed'),
+              season: show.season,
+            }),
+          ),
+        ])
+      : null,
+  ]);
+}
+
 function editorView() {
   const editor = state.editor;
   if (editor.loading) {
@@ -621,6 +697,8 @@ function editorView() {
       ),
     );
   }
+
+  if (!editor.kindChosen) return kindPrompt(editor);
 
   const decision = editor.decision;
   const isTV = decision.kind === 'tv';

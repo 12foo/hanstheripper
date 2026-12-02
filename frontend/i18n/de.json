@@ -182,6 +182,8 @@
   "review.close": "Zuordnung schließen",
   "review.loading": "Zuordnungsvorschlag wird geladen",
   "review.loadFailed": "Der Zuordnungsvorschlag konnte nicht geladen werden",
+  "review.prompt.title": "Was ist auf dieser Disc?",
+  "review.prompt.continue": "Fortsetzung von {show}, Staffel {season}",
   "review.lookup.title": "TMDB durchsuchen",
   "review.lookup.description": "Nutze das, wenn die Disc nicht automatisch erkannt wurde. Ein Ergebnis füllt das Formular unten vor; gespeichert wird nichts.",
   "review.lookup.query": "Titel",

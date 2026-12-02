@@ -1031,6 +1031,12 @@ p {
   max-width: 70ch;
 }
 
+.mapping__prompt {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 620;
+}
+
 .mapping__lookup-row {
   display: flex;
   flex-wrap: wrap;

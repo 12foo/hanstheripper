@@ -20,15 +20,19 @@ import (
 // per disc would mean the interface has to stitch several responses together
 // for no gain.
 type discData struct {
-	ID             string      `json:"id"`
-	Format         string      `json:"format"`
-	Label          string      `json:"label,omitempty"`
-	State          string      `json:"state"`
-	Reason         string      `json:"state_reason,omitempty"`
-	Kind           string      `json:"kind,omitempty"`
-	Title          string      `json:"title,omitempty"`
-	Year           int         `json:"year,omitempty"`
-	Season         int         `json:"season,omitempty"`
+	ID     string `json:"id"`
+	Format string `json:"format"`
+	Label  string `json:"label,omitempty"`
+	State  string `json:"state"`
+	Reason string `json:"state_reason,omitempty"`
+	Kind   string `json:"kind,omitempty"`
+	Title  string `json:"title,omitempty"`
+	Year   int    `json:"year,omitempty"`
+	Season int    `json:"season,omitempty"`
+	// TMDBID identifies the movie or show that was stored for this disc. The
+	// review view needs it to continue the show of an earlier disc without
+	// searching for that show again.
+	TMDBID         int         `json:"tmdb_id,omitempty"`
 	SelectionRule  string      `json:"selection_rule,omitempty"`
 	LastSeenAt     string      `json:"last_seen_at,omitempty"`
 	AnalyzeError   string      `json:"analyze_error,omitempty"`
@@ -101,6 +105,7 @@ func discToData(disc domain.Disc, titles []domain.Title, cfg config.Config) disc
 		Title:          disc.Title,
 		Year:           disc.Year,
 		Season:         disc.Season,
+		TMDBID:         disc.TMDBID,
 		SelectionRule:  disc.SelectionRule,
 		LastSeenAt:     formatTime(disc.LastSeenAt),
 		AnalyzeError:   disc.AnalyzeError,

@@ -86,12 +86,16 @@ its validation, and the configuration editor work. The database schema is applie
 A disc can be scanned and mapped. A scan mounts the disc read-only with udisks, computes the
 identity hash from the navigation files, runs `makemkvcon -r --minlength=0 info`, and records
 the disc and its titles. A new disc is then looked up on TMDB with the Blu-ray disc name, the
-name MakeMKV reports, and the mount label. A movie is mapped automatically when the disc
-name carries a year that matches TMDB, the longest title dominates the second longest, and its
-duration matches the TMDB runtime within ten percent. A television disc is mapped
-automatically when every candidate title matches one episode runtime within three minutes or
-eight percent. A show and its season are stored only when a mapping is written, so a
-later disc of the same season reuses the episode list and continues the numbering. A show
+name MakeMKV reports, and the mount label. A movie is searched with the year from the disc
+name, then the year before it, then without a year, and is mapped automatically when exactly
+one hit confirms it: the longest title dominates the second longest and its duration matches
+the TMDB runtime within ten percent. A television disc is mapped automatically when its
+candidates fit one contiguous window of the free episodes in source file name order, within
+three minutes or eight percent; episodes that another disc of the same season assigned are
+excluded, so a second disc continues the set. A disc whose label carries no season marker
+continues the season of the most recently seen disc of the show. A show and its season are
+stored only when a mapping is written, so a later disc of the same season reuses the episode
+list and continues the numbering. A show
 and its seasons are removed when the last disc that refers to them is deleted or falls out
 of the history; a row that never got a disc reference is removed by the same sweep. A disc the
 lookup does not confirm stays in review, where the operator can search TMDB or say what it

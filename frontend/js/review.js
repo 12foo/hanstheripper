@@ -136,6 +136,10 @@ function toggle(disc) {
       error: null,
       results: [],
       notes: [],
+      // picked is the TMDB result the current decision came from. A change
+      // of the season has to be looked up again, because it is a different
+      // episode list, and the picked result is what makes that possible.
+      picked: null,
     },
   };
 
@@ -167,7 +171,19 @@ function toggle(disc) {
 function setKind(kind) {
   const editor = state.editor;
   if (!editor.suggestions) return;
+  editor.lookup.picked = null;
   editor.decision = toForm(editor.suggestions[kind === 'tv' ? 'tv' : 'movie']);
+}
+
+// relookupSeason asks the server again what a picked series maps to for the
+// season now in the form. Episode numbers and titles belong to the season, so
+// keeping the previous decision would name season N with the episodes of
+// season 1.
+function relookupSeason() {
+  const editor = state.editor;
+  const picked = editor.lookup.picked;
+  if (!picked || picked.kind !== 'tv' || editor.lookup.loading) return;
+  pickTMDB(picked);
 }
 
 // setMovieMain makes one title the main feature and everything else ignored,
@@ -235,6 +251,7 @@ function pickTMDB(result) {
   editor.lookup.loading = true;
   editor.lookup.error = null;
   editor.lookup.notes = [];
+  editor.lookup.picked = result;
 
   api
     .lookupDiscTMDB(editor.discId, {
@@ -486,6 +503,9 @@ function editorView() {
           value: decision.title,
           oninput: (value) => {
             decision.title = value;
+            // The decision is no longer the picked metadata, so a later
+            // season change must not replace the title with it.
+            state.editor.lookup.picked = null;
           },
         }),
       ]),
@@ -516,6 +536,7 @@ function editorView() {
               min: 0,
               onchange: (value) => {
                 decision.season = value ?? 1;
+                relookupSeason();
               },
             }),
           ])

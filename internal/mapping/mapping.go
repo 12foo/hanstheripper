@@ -11,6 +11,7 @@ package mapping
 import (
 	"fmt"
 	"math"
+	"sort"
 	"strings"
 	"time"
 
@@ -111,16 +112,21 @@ func Movie(disc domain.DiscInfo, movie domain.Movie, cfg config.Config) (Plan, e
 	return plan, nil
 }
 
-// TV plans a television disc. alreadyAssigned is the highest episode number
-// already assigned to this show and season by earlier discs, so that episode
-// numbering continues instead of restarting at one.
+// TV plans a television disc. taken lists the episode numbers of this show
+// and season that other discs have already assigned, so that a second disc of
+// the same season continues with the episodes that are still free instead of
+// mapping onto episodes that are already published.
 //
 // The candidates are the titles that are long enough after the play-alls and
-// duplicates are removed, in source file name order. When every candidate
-// matches exactly one episode of the season by duration, the plan is resolved
-// and carries the real episode numbers and titles. Otherwise the plan numbers
-// the candidates in order after alreadyAssigned and waits for the operator.
-func TV(disc domain.DiscInfo, show domain.Show, season domain.Season, cfg config.Config, alreadyAssigned int) (Plan, error) {
+// duplicates are removed, in source file name order. When the candidates fit
+// one contiguous window of the free episodes in that order, the plan is
+// resolved and carries the real episode numbers and titles: a disc plays its
+// episodes in order, so the titles are compared with the episodes in order
+// rather than each title with its closest episode. That is what lets a disc of
+// equally long episodes map without a human. Otherwise the plan numbers the
+// candidates in order after the highest assigned episode and waits for the
+// operator.
+func TV(disc domain.DiscInfo, show domain.Show, season domain.Season, cfg config.Config, taken []int) (Plan, error) {
 	if strings.TrimSpace(show.Name) == "" {
 		return Plan{}, fmt.Errorf("mapping: plan season %d: the metadata has no show name", season.Number)
 	}
@@ -128,13 +134,34 @@ func TV(disc domain.DiscInfo, show domain.Show, season domain.Season, cfg config
 		return Plan{}, fmt.Errorf("mapping: plan %q: season %d is not valid", show.Name, season.Number)
 	}
 
+	takenSet := make(map[int]bool, len(taken))
+	highest := 0
+	for _, number := range taken {
+		if number <= 0 || takenSet[number] {
+			continue
+		}
+		takenSet[number] = true
+		if number > highest {
+			highest = number
+		}
+	}
+	available := make([]domain.Episode, 0, len(season.Episodes))
+	for _, episode := range season.Episodes {
+		if !takenSet[episode.Number] {
+			available = append(available, episode)
+		}
+	}
+	sort.SliceStable(available, func(i, j int) bool {
+		return available[i].Number < available[j].Number
+	})
+
 	candidates := episodeCandidates(disc.Titles, cfg.MinTitleSeconds)
-	matched, complete := matchEpisodes(candidates, season.Episodes)
+	matched, complete := matchEpisodes(candidates, available, highest)
 
 	plan := Plan{Assignments: make([]Assignment, 0, len(disc.Titles))}
 	byName := make(map[string]Assignment, len(candidates))
 
-	number := alreadyAssigned
+	number := highest
 	for _, title := range candidates {
 		episode, ok := matched[title.SourceFileName]
 		if complete && ok {
@@ -173,11 +200,19 @@ func TV(disc domain.DiscInfo, show domain.Show, season domain.Season, cfg config
 
 	if !complete {
 		plan.Reason = domain.ReasonMapping
-		if len(season.Episodes) == 0 {
+		switch {
+		case len(season.Episodes) == 0:
 			plan.Notes = append(plan.Notes, "the metadata has no episode list for this season")
-		} else if len(candidates) == 0 {
+		case len(available) == 0:
+			plan.Notes = append(plan.Notes, fmt.Sprintf(
+				"every episode of season %d is already assigned to another disc", season.Number))
+		case len(candidates) == 0:
 			plan.Notes = append(plan.Notes, "the disc has no title long enough to be an episode")
-		} else {
+		case len(candidates) > len(available):
+			plan.Notes = append(plan.Notes, fmt.Sprintf(
+				"the disc has %d titles but season %d has only %d episodes left",
+				len(candidates), season.Number, len(available)))
+		default:
 			plan.Notes = append(plan.Notes, "the title durations do not match the episode runtimes")
 		}
 		return plan, nil
@@ -218,11 +253,74 @@ func episodeCandidates(titles []domain.TitleInfo, minSeconds int) []domain.Title
 	return kept
 }
 
-// matchEpisodes pairs candidates with episodes by runtime. It reports the
-// pairings and whether every candidate matched exactly one episode and no
-// episode matched twice. A runtime of zero matches nothing, because it would
-// otherwise match every title.
-func matchEpisodes(candidates []domain.TitleInfo, episodes []domain.Episode) (map[string]domain.Episode, bool) {
+// matchEpisodes pairs the candidates with the free episodes of the season and
+// reports whether the pairing is complete and unambiguous.
+//
+// The disc's titles are compared with a contiguous window of the free
+// episodes in order, because a disc plays its episodes in order. A window
+// that starts right after the highest assigned episode wins a tie: discs are
+// usually handled in the order of the set. When several windows fit and none
+// continues the set, the disc waits rather than guessing which episodes it
+// holds. When no window fits, each title is paired with its closest free
+// episode, so a disc whose titles are not contiguous still maps.
+func matchEpisodes(candidates []domain.TitleInfo, available []domain.Episode, after int) (map[string]domain.Episode, bool) {
+	none := map[string]domain.Episode{}
+	if len(candidates) == 0 || len(available) < len(candidates) {
+		return none, false
+	}
+
+	var fits []int
+	for start := 0; start+len(candidates) <= len(available); start++ {
+		if windowFits(candidates, available[start:start+len(candidates)]) {
+			fits = append(fits, start)
+		}
+	}
+
+	switch len(fits) {
+	case 1:
+		return pairEpisodes(candidates, available[fits[0]:fits[0]+len(candidates)]), true
+	case 0:
+		return matchEpisodesByRuntime(candidates, available)
+	default:
+		for _, start := range fits {
+			if available[start].Number == after+1 {
+				return pairEpisodes(candidates, available[start:start+len(candidates)]), true
+			}
+		}
+		return none, false
+	}
+}
+
+// windowFits reports whether every candidate fits the episode at the same
+// position. A runtime of zero fits nothing, because it would otherwise fit
+// every title.
+func windowFits(candidates []domain.TitleInfo, episodes []domain.Episode) bool {
+	for i, candidate := range candidates {
+		episode := episodes[i]
+		if episode.Runtime <= 0 {
+			return false
+		}
+		if difference(candidate.Duration, episode.Runtime) > episodeTolerance(episode.Runtime) {
+			return false
+		}
+	}
+	return true
+}
+
+// pairEpisodes pairs candidates with episodes at the same position.
+func pairEpisodes(candidates []domain.TitleInfo, episodes []domain.Episode) map[string]domain.Episode {
+	matched := make(map[string]domain.Episode, len(candidates))
+	for i, candidate := range candidates {
+		matched[candidate.SourceFileName] = episodes[i]
+	}
+	return matched
+}
+
+// matchEpisodesByRuntime pairs each candidate with the closest episode. It
+// reports the pairings and whether every candidate matched exactly one episode
+// and no episode matched twice. It is the fallback for a disc whose titles are
+// not a contiguous run of the season.
+func matchEpisodesByRuntime(candidates []domain.TitleInfo, episodes []domain.Episode) (map[string]domain.Episode, bool) {
 	matched := make(map[string]domain.Episode, len(candidates))
 	if len(candidates) == 0 || len(episodes) == 0 {
 		return matched, false

@@ -146,68 +146,135 @@ func (w *analyzer) lookupMetadata(ctx context.Context, disc domain.Disc, info do
 	}
 }
 
-// tryMovie searches for a movie and applies the mapping when the metadata
-// confirms the longest title. It reports whether a mapping was written.
+// movieSearch is one query the movie lookup tries. The year filter is off for
+// the last attempt: a disc name without a year, or a year that TMDB does not
+// use for the film, must still be able to find the film.
+type movieSearch struct {
+	name       string
+	year       int
+	filterYear bool
+}
+
+// movieSearches is the order in which a movie disc is searched. The year in
+// the disc name is tried first, then the year before it (a disc is often
+// released the year after the film), and finally without a year. Every result
+// still has to confirm the runtime, so the broader searches add candidates
+// without adding automatic mappings.
+func movieSearches(candidate metadataCandidate) []movieSearch {
+	searches := make([]movieSearch, 0, 3)
+	if candidate.Year > 0 {
+		searches = append(searches, movieSearch{name: candidate.Name, year: candidate.Year, filterYear: true})
+		if candidate.Year > 1 {
+			searches = append(searches, movieSearch{name: candidate.Name, year: candidate.Year - 1, filterYear: true})
+		}
+	}
+	return append(searches, movieSearch{name: candidate.Name})
+}
+
+// maxMovieDetails bounds the TMDB detail requests one disc may cause. A search
+// returns up to twenty hits, and fetching every one of them would cost more
+// than the lookup is worth.
+const maxMovieDetails = 6
+
+// tryMovie searches for a movie and applies the mapping when exactly one hit
+// confirms the disc. It reports whether a mapping was written.
+//
+// The runtime is the confirmation: a title-only search returns remakes and
+// homonyms, and two of them can fit one disc equally well. When more than one
+// hit confirms, the disc waits for the operator instead of taking the first.
 func (w *analyzer) tryMovie(ctx context.Context, disc domain.Disc, info domain.DiscInfo, titles []domain.Title, cfg config.Config, candidate metadataCandidate, logFile *os.File) bool {
-	// A title-only search can return a remake or a film with the same name,
-	// and the runtime is not enough to tell them apart. The year in the disc
-	// name is the confirmation the automatic movie mapping needs; without one
-	// the disc waits for the operator.
-	if candidate.Year == 0 {
-		logMetadata(logFile, "metadata: movie search skipped for %q: the disc name has no year", candidate.Name)
-		return false
-	}
-
 	client := w.app.Metadata()
-	hits, err := client.SearchMovie(ctx, candidate.Name, candidate.Year)
-	if err != nil {
-		w.app.log.Warn("TMDB movie search failed", "disc", disc.ID, "query", candidate.Name, "error", err)
-		logMetadata(logFile, "metadata: movie search failed: %v", err)
-		return false
-	}
+	seen := make(map[int]bool)
+	details := 0
 
-	for i, hit := range hits {
-		if i >= 5 {
-			break
+	for _, search := range movieSearches(candidate) {
+		if ctx.Err() != nil {
+			return false
 		}
-		if candidate.Year > 0 && hit.Year != candidate.Year {
-			continue
-		}
-		movie, err := client.Movie(ctx, hit.TMDBID)
+		hits, err := client.SearchMovie(ctx, search.name, search.year)
 		if err != nil {
-			w.app.log.Warn("TMDB movie lookup failed", "disc", disc.ID, "tmdb_id", hit.TMDBID, "error", err)
-			logMetadata(logFile, "metadata: movie %d failed: %v", hit.TMDBID, err)
+			w.app.log.Warn("TMDB movie search failed", "disc", disc.ID,
+				"query", search.name, "year", search.year, "error", err)
+			logMetadata(logFile, "metadata: movie search %q (year %d) failed: %v", search.name, search.year, err)
 			continue
 		}
 
-		plan, err := mapping.Movie(info, movie, cfg)
-		if err != nil {
-			w.app.log.Warn("movie mapping failed", "disc", disc.ID, "tmdb_id", movie.TMDBID, "error", err)
-			logMetadata(logFile, "metadata: movie %d does not fit: %v", movie.TMDBID, err)
-			continue
+		var confirmed []struct {
+			movie domain.Movie
+			plan  mapping.Plan
 		}
-		if plan.Reason != domain.ReasonNone {
-			logMetadata(logFile, "metadata: movie %q (%d) did not confirm: %s",
-				movie.Title, movie.Year, strings.Join(plan.Notes, "; "))
-			continue
+		for i, hit := range hits {
+			if i >= 5 || details >= maxMovieDetails {
+				break
+			}
+			if seen[hit.TMDBID] {
+				continue
+			}
+			if search.filterYear && hit.Year != search.year {
+				continue
+			}
+			seen[hit.TMDBID] = true
+			details++
+
+			movie, err := client.Movie(ctx, hit.TMDBID)
+			if err != nil {
+				w.app.log.Warn("TMDB movie lookup failed", "disc", disc.ID, "tmdb_id", hit.TMDBID, "error", err)
+				logMetadata(logFile, "metadata: movie %d failed: %v", hit.TMDBID, err)
+				continue
+			}
+
+			plan, err := mapping.Movie(info, movie, cfg)
+			if err != nil {
+				w.app.log.Warn("movie mapping failed", "disc", disc.ID, "tmdb_id", movie.TMDBID, "error", err)
+				logMetadata(logFile, "metadata: movie %d does not fit: %v", movie.TMDBID, err)
+				continue
+			}
+			if plan.Reason != domain.ReasonNone {
+				logMetadata(logFile, "metadata: movie %q (%d) did not confirm: %s",
+					movie.Title, movie.Year, strings.Join(plan.Notes, "; "))
+				continue
+			}
+			confirmed = append(confirmed, struct {
+				movie domain.Movie
+				plan  mapping.Plan
+			}{movie, plan})
 		}
 
-		encoded, _ := json.Marshal(movie)
-		logMetadata(logFile, "metadata: matched movie %q (%d), TMDB id %d", movie.Title, movie.Year, movie.TMDBID)
-		return w.applyPlan(ctx, disc, titles, cfg, plan, metadataMatch{
-			Kind:     domain.KindMovie,
-			Title:    movie.Title,
-			Year:     movie.Year,
-			TMDBID:   movie.TMDBID,
-			TMDBJSON: string(encoded),
-		}, logFile)
+		switch len(confirmed) {
+		case 0:
+			// Nothing confirmed this search; the next one is broader.
+			continue
+		case 1:
+			match := confirmed[0]
+			encoded, _ := json.Marshal(match.movie)
+			logMetadata(logFile, "metadata: matched movie %q (%d), TMDB id %d",
+				match.movie.Title, match.movie.Year, match.movie.TMDBID)
+			return w.applyPlan(ctx, disc, titles, cfg, match.plan, metadataMatch{
+				Kind:     domain.KindMovie,
+				Title:    match.movie.Title,
+				Year:     match.movie.Year,
+				TMDBID:   match.movie.TMDBID,
+				TMDBJSON: string(encoded),
+			}, logFile)
+		default:
+			names := make([]string, 0, len(confirmed))
+			for _, match := range confirmed {
+				names = append(names, fmt.Sprintf("%q (%d, TMDB %d)",
+					match.movie.Title, match.movie.Year, match.movie.TMDBID))
+			}
+			w.app.log.Info("movie lookup is ambiguous", "disc", disc.ID, "hits", len(confirmed))
+			logMetadata(logFile, "metadata: %d movies confirm the disc equally well (search %q): %s",
+				len(confirmed), search.name, strings.Join(names, ", "))
+			return false
+		}
 	}
 	return false
 }
 
 // tryShow searches for a television show and applies the mapping when the
-// season runtimes confirm every candidate title. It reports whether a mapping
-// was written.
+// candidates fit the season's free episodes in order. A disc without a season
+// marker continues the season of the most recently seen disc of the show. It
+// reports whether a mapping was written.
 func (w *analyzer) tryShow(ctx context.Context, disc domain.Disc, info domain.DiscInfo, titles []domain.Title, cfg config.Config, candidate metadataCandidate, logFile *os.File) bool {
 	client := w.app.Metadata()
 	hits, err := client.SearchShow(ctx, candidate.Name)
@@ -218,6 +285,7 @@ func (w *analyzer) tryShow(ctx context.Context, disc domain.Disc, info domain.Di
 	}
 
 	seasonNumber := candidate.Season
+	seasonFromLabel := seasonNumber > 0
 	if seasonNumber == 0 {
 		seasonNumber = 1
 	}
@@ -228,6 +296,22 @@ func (w *analyzer) tryShow(ctx context.Context, disc domain.Disc, info domain.Di
 		}
 		if candidate.Year > 0 && hit.Year != 0 && absoluteInt(hit.Year-candidate.Year) > 1 {
 			continue
+		}
+
+		// The disc name says nothing about the season. The disc is most likely
+		// the next one of the set the operator is working through, so continue
+		// with the season of the most recently seen disc of this show instead
+		// of restarting at season one.
+		if !seasonFromLabel {
+			seasonNumber = 1
+			if last, found, err := w.app.deps.Store.LastSeasonByTMDB(ctx, hit.TMDBID); err != nil {
+				w.app.log.Warn("could not read the last season of the show",
+					"disc", disc.ID, "tmdb_id", hit.TMDBID, "error", err)
+			} else if found {
+				seasonNumber = last
+				logMetadata(logFile, "metadata: no season in the disc name, continuing with season %d of show %d",
+					seasonNumber, hit.TMDBID)
+			}
 		}
 
 		show := domain.Show{TMDBID: hit.TMDBID, Name: hit.Name, Year: hit.Year}
@@ -257,12 +341,12 @@ func (w *analyzer) tryShow(ctx context.Context, disc domain.Disc, info domain.Di
 			}
 		}
 
-		already, err := w.app.deps.Store.AssignedEpisodesByTMDB(ctx, hit.TMDBID, seasonNumber)
+		taken, err := w.app.deps.Store.AssignedEpisodes(ctx, hit.TMDBID, seasonNumber, disc.ID)
 		if err != nil {
 			w.app.log.Warn("could not read assigned episodes", "disc", disc.ID, "error", err)
 		}
 
-		plan, err := mapping.TV(info, show, season, cfg, already)
+		plan, err := mapping.TV(info, show, season, cfg, taken)
 		if err != nil {
 			w.app.log.Warn("television mapping failed", "disc", disc.ID, "tmdb_id", hit.TMDBID, "error", err)
 			logMetadata(logFile, "metadata: show %d does not fit: %v", hit.TMDBID, err)

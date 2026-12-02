@@ -2,10 +2,13 @@ package pipeline
 
 import (
 	"context"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	"hanstheripper/internal/domain"
+	"hanstheripper/internal/store"
 	"hanstheripper/internal/tmdb"
 )
 
@@ -15,19 +18,28 @@ import (
 type fakeMetadata struct {
 	movieHits []tmdb.MovieHit
 	movie     domain.Movie
-	showHits  []tmdb.ShowHit
-	season    domain.Season
-	searches  *[]string
+	// movies overrides movie for one TMDB id, so a search with several hits
+	// can return different films.
+	movies   map[int]domain.Movie
+	showHits []tmdb.ShowHit
+	season   domain.Season
+	// seasons overrides season for one season number, so one test can serve
+	// more than one season of a show.
+	seasons  map[int]domain.Season
+	searches *[]string
 }
 
 func (f fakeMetadata) SearchMovie(ctx context.Context, title string, year int) ([]tmdb.MovieHit, error) {
 	if f.searches != nil {
-		*f.searches = append(*f.searches, "movie:"+title)
+		*f.searches = append(*f.searches, "movie:"+title+":"+strconv.Itoa(year))
 	}
 	return f.movieHits, nil
 }
 
 func (f fakeMetadata) Movie(ctx context.Context, id int) (domain.Movie, error) {
+	if movie, ok := f.movies[id]; ok {
+		return movie, nil
+	}
 	return f.movie, nil
 }
 
@@ -43,6 +55,9 @@ func (f fakeMetadata) Show(ctx context.Context, id int) (domain.Show, error) {
 }
 
 func (f fakeMetadata) Season(ctx context.Context, showID, season int) (domain.Season, error) {
+	if episodes, ok := f.seasons[season]; ok {
+		return episodes, nil
+	}
 	return f.season, nil
 }
 
@@ -227,5 +242,221 @@ func TestAnalyzerLeavesTheDiscInReviewWhenTheMetadataDoesNotFit(t *testing.T) {
 		if title.Role != domain.RoleUnknown {
 			t.Errorf("title %s was mapped anyway: %+v", title.SourceFileName, title)
 		}
+	}
+}
+
+func TestAnalyzerFindsAMovieWithoutAYearInTheLabel(t *testing.T) {
+	root := writeDiscTree(t)
+	info := domain.DiscInfo{
+		Name: "The Matrix",
+		Titles: []domain.TitleInfo{
+			{Index: 0, SourceFileName: "00001.mpls", Duration: 120 * time.Minute, Tracks: audioTracks()},
+			{Index: 1, SourceFileName: "00002.mpls", Duration: 8 * time.Minute, Tracks: audioTracks()},
+		},
+	}
+	var searches []string
+	metadata := fakeMetadata{
+		movieHits: []tmdb.MovieHit{{TMDBID: 603, Title: "The Matrix", Year: 1999}},
+		movie:     domain.Movie{TMDBID: 603, Title: "The Matrix", Year: 1999, Runtime: 121 * time.Minute},
+		searches:  &searches,
+	}
+	app, db, _ := testScanApp(t, Drivers{MakeMKV: fakeMakeMKV{info: info}, Metadata: metadata}, &fakeDrive{root: root})
+
+	ctx := context.Background()
+	if err := newAnalyzer(app).scan(ctx); err != nil {
+		t.Fatalf("scan: %v", err)
+	}
+
+	discs, err := db.ListDiscs(ctx, "")
+	if err != nil || len(discs) != 1 {
+		t.Fatalf("ListDiscs: %d discs, %v", len(discs), err)
+	}
+	if discs[0].State != domain.DiscReady || discs[0].Title != "The Matrix" {
+		t.Errorf("disc = %+v, want a mapped movie", discs[0])
+	}
+	// The label carries no year, so only the unfiltered search can find it.
+	found := false
+	for _, search := range searches {
+		if strings.HasPrefix(search, "movie:The Matrix:") {
+			found = true
+			if !strings.HasSuffix(search, ":0") {
+				t.Errorf("search = %q, want year 0", search)
+			}
+		}
+	}
+	if !found {
+		t.Errorf("the movie was never searched: %v", searches)
+	}
+}
+
+func TestAnalyzerWaitsWhenTwoMoviesConfirmTheDisc(t *testing.T) {
+	root := writeDiscTree(t)
+	info := domain.DiscInfo{
+		Name: "The Matrix",
+		Titles: []domain.TitleInfo{
+			{Index: 0, SourceFileName: "00001.mpls", Duration: 120 * time.Minute, Tracks: audioTracks()},
+			{Index: 1, SourceFileName: "00002.mpls", Duration: 8 * time.Minute, Tracks: audioTracks()},
+		},
+	}
+	metadata := fakeMetadata{
+		movieHits: []tmdb.MovieHit{
+			{TMDBID: 603, Title: "The Matrix", Year: 1999},
+			{TMDBID: 604, Title: "The Matrix Reloaded", Year: 2003},
+		},
+		movies: map[int]domain.Movie{
+			603: {TMDBID: 603, Title: "The Matrix", Year: 1999, Runtime: 121 * time.Minute},
+			604: {TMDBID: 604, Title: "The Matrix Reloaded", Year: 2003, Runtime: 120 * time.Minute},
+		},
+	}
+	app, db, _ := testScanApp(t, Drivers{MakeMKV: fakeMakeMKV{info: info}, Metadata: metadata}, &fakeDrive{root: root})
+
+	ctx := context.Background()
+	if err := newAnalyzer(app).scan(ctx); err != nil {
+		t.Fatalf("scan: %v", err)
+	}
+
+	discs, err := db.ListDiscs(ctx, "")
+	if err != nil || len(discs) != 1 {
+		t.Fatalf("ListDiscs: %d discs, %v", len(discs), err)
+	}
+	if discs[0].State != domain.DiscNeedsInfo || discs[0].Kind != domain.KindUnknown {
+		t.Errorf("disc = %+v, want needs_info without metadata", discs[0])
+	}
+}
+
+func TestAnalyzerTriesTheYearBeforeTheDiscYear(t *testing.T) {
+	root := writeDiscTree(t)
+	info := domain.DiscInfo{
+		// A disc is often released the year after the film.
+		Name: "The Matrix (2000)",
+		Titles: []domain.TitleInfo{
+			{Index: 0, SourceFileName: "00001.mpls", Duration: 120 * time.Minute, Tracks: audioTracks()},
+			{Index: 1, SourceFileName: "00002.mpls", Duration: 8 * time.Minute, Tracks: audioTracks()},
+		},
+	}
+	var searches []string
+	metadata := fakeMetadata{
+		movieHits: []tmdb.MovieHit{{TMDBID: 603, Title: "The Matrix", Year: 1999}},
+		movie:     domain.Movie{TMDBID: 603, Title: "The Matrix", Year: 1999, Runtime: 121 * time.Minute},
+		searches:  &searches,
+	}
+	app, db, _ := testScanApp(t, Drivers{MakeMKV: fakeMakeMKV{info: info}, Metadata: metadata}, &fakeDrive{root: root})
+
+	ctx := context.Background()
+	if err := newAnalyzer(app).scan(ctx); err != nil {
+		t.Fatalf("scan: %v", err)
+	}
+
+	discs, err := db.ListDiscs(ctx, "")
+	if err != nil || len(discs) != 1 {
+		t.Fatalf("ListDiscs: %d discs, %v", len(discs), err)
+	}
+	if discs[0].State != domain.DiscReady || discs[0].Title != "The Matrix" {
+		t.Errorf("disc = %+v, want the film from the year before", discs[0])
+	}
+	if len(searches) < 2 || searches[0] != "movie:The Matrix:2000" || searches[1] != "movie:The Matrix:1999" {
+		t.Errorf("searches = %v, want the label year and then the year before", searches)
+	}
+}
+
+// seedEpisodeDisc stores a disc of a show that already has episodes assigned,
+// which is the state a second disc of a season finds.
+func seedEpisodeDisc(t *testing.T, db *store.DB, show domain.Show, season domain.Season, discID string, episodes []int) {
+	t.Helper()
+	ctx := context.Background()
+
+	showID, err := db.SaveShow(ctx, show)
+	if err != nil {
+		t.Fatalf("SaveShow: %v", err)
+	}
+	if err := db.SaveSeason(ctx, showID, season); err != nil {
+		t.Fatalf("SaveSeason: %v", err)
+	}
+
+	disc := domain.Disc{
+		ID: discID, Format: domain.FormatDVD, Label: "PREVIOUS",
+		State: domain.DiscNeedsInfo, Reason: domain.ReasonMapping,
+		Kind: domain.KindTV, ShowID: showID, Season: season.Number,
+		LastSeenAt: time.Now().UTC(),
+	}
+	titles := []domain.Title{
+		{SourceFileName: "P1", Duration: 45 * time.Minute, Rip: domain.RipPending, Pub: domain.PubPending},
+		{SourceFileName: "P2", Duration: 44 * time.Minute, Rip: domain.RipPending, Pub: domain.PubPending},
+	}
+	if _, err := db.SaveScan(ctx, disc, titles); err != nil {
+		t.Fatalf("SaveScan: %v", err)
+	}
+	stored, err := db.Titles(ctx, discID)
+	if err != nil {
+		t.Fatalf("Titles: %v", err)
+	}
+
+	mapping := store.DiscMapping{
+		Kind: domain.KindTV, Title: show.Name, Year: show.Year,
+		Season: season.Number, State: domain.DiscReady,
+	}
+	for i, title := range stored {
+		mapping.Titles = append(mapping.Titles, store.TitleMapping{
+			ID: title.ID, Role: domain.RoleEpisode, Episode: episodes[i],
+		})
+	}
+	if err := db.SaveMapping(ctx, discID, mapping); err != nil {
+		t.Fatalf("SaveMapping: %v", err)
+	}
+}
+
+func TestAnalyzerContinuesTheSeasonOfTheLastDiscWithoutASeasonMarker(t *testing.T) {
+	root := writeDiscTree(t)
+	info := domain.DiscInfo{
+		// No season marker: this is the second disc of the set.
+		Name: "A Show",
+		Titles: []domain.TitleInfo{
+			{Index: 0, SourceFileName: "00001.mpls", Duration: 45 * time.Minute, Tracks: audioTracks()},
+			{Index: 1, SourceFileName: "00002.mpls", Duration: 44 * time.Minute, Tracks: audioTracks()},
+		},
+	}
+	show := domain.Show{TMDBID: 100, Name: "A Show", Year: 2011}
+	season := domain.Season{Number: 2, Episodes: []domain.Episode{
+		{Number: 1, Title: "One", Runtime: 45 * time.Minute},
+		{Number: 2, Title: "Two", Runtime: 44 * time.Minute},
+		{Number: 3, Title: "Three", Runtime: 45 * time.Minute},
+		{Number: 4, Title: "Four", Runtime: 44 * time.Minute},
+	}}
+	metadata := fakeMetadata{
+		showHits: []tmdb.ShowHit{{TMDBID: 100, Name: "A Show", Year: 2011}},
+		seasons:  map[int]domain.Season{2: season},
+	}
+	app, db, _ := testScanApp(t, Drivers{MakeMKV: fakeMakeMKV{info: info}, Metadata: metadata}, &fakeDrive{root: root})
+
+	ctx := context.Background()
+	seedEpisodeDisc(t, db, show, season, strings.Repeat("ab", 32), []int{1, 2})
+
+	if err := newAnalyzer(app).scan(ctx); err != nil {
+		t.Fatalf("scan: %v", err)
+	}
+
+	discs, err := db.ListDiscs(ctx, "")
+	if err != nil || len(discs) != 2 {
+		t.Fatalf("ListDiscs: %d discs, %v", len(discs), err)
+	}
+	var disc domain.Disc
+	for _, candidate := range discs {
+		if candidate.ID != strings.Repeat("ab", 32) {
+			disc = candidate
+		}
+	}
+	if disc.State != domain.DiscReady {
+		t.Fatalf("disc = %+v, want a mapped disc", disc)
+	}
+	if disc.Season != 2 {
+		t.Errorf("season = %d, want 2", disc.Season)
+	}
+
+	stored, err := db.Titles(ctx, disc.ID)
+	if err != nil {
+		t.Fatalf("Titles: %v", err)
+	}
+	if stored[0].Episode != 3 || stored[1].Episode != 4 {
+		t.Errorf("episodes = %d, %d, want 3, 4", stored[0].Episode, stored[1].Episode)
 	}
 }

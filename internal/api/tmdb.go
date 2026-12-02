@@ -248,7 +248,7 @@ func (s *server) lookupDiscTMDB(w http.ResponseWriter, r *http.Request) {
 			writeTMDBError(w, "the TMDB season lookup failed", err)
 			return
 		}
-		assigned, assignedErr := db.AssignedEpisodesByTMDB(ctx, show.TMDBID, season)
+		assigned, assignedErr := db.AssignedEpisodes(ctx, show.TMDBID, season, disc.ID)
 		if assignedErr != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": assignedErr.Error()})
 			return

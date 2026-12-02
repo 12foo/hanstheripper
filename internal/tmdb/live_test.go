@@ -97,7 +97,7 @@ func TestLiveSearch(t *testing.T) {
 	tvPlan, err := mapping.TV(domain.DiscInfo{Titles: []domain.TitleInfo{
 		{SourceFileName: "00001.mpls", Duration: season.Episodes[0].Runtime},
 		{SourceFileName: "00002.mpls", Duration: season.Episodes[4].Runtime},
-	}}, show, season, cfg, 0)
+	}}, show, season, cfg, nil)
 	if err != nil {
 		t.Fatalf("mapping.TV: %v", err)
 	}

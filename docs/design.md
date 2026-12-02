@@ -47,8 +47,8 @@ Implemented:
   `device`.
 - The web interface, embedded into the binary and optionally served from disk.
 - Disc scanning, content hashing, MakeMKV info parsing, and analysis logs.
-- TMDB metadata lookup, with automatic movie and episode assignment when the title durations
-  confirm the result.
+- TMDB metadata lookup, with automatic movie and episode assignment when the runtimes (and,
+  for a season disc, the order of the titles) confirm the result.
 - A manual TMDB search in the review view for discs the automatic lookup leaves unresolved.
   Selecting a result prefills the mapping; the operator still saves it.
 - Manual movie and television mapping, including prefill suggestions, for the discs that the
@@ -170,16 +170,29 @@ is tried first and a show second.
 
 The lookup reads the movie record, or the show record and one season. A show and its season
 are stored only when a mapping is written, together with the disc's show reference. Stored
-rows are reused by later discs of the same season, so one request serves the whole season, and
-the highest episode number already assigned continues the numbering. The disc row keeps the
-TMDB id and a short summary of the match in `tmdb_json`.
+rows are reused by later discs of the same season, so one request serves the whole season. A
+television disc whose label carries no season marker continues the season of the most
+recently seen disc of the same show, because that is the set the operator is working through.
+The disc row keeps the TMDB id and a short summary of the match in `tmdb_json`.
 
-A movie is mapped automatically only when the disc name carries a year that matches the TMDB
-result, the longest title is at least 1.3 times as long as the second longest, and its duration
-is within ten percent of the TMDB runtime. A television disc is mapped automatically only when
-every candidate title matches one episode runtime within three minutes or eight percent,
-whichever is larger, and no episode matches twice. The candidate set uses the same
-`min_title_seconds`, play-all, and duplicate rules as the manual prefill.
+A movie is searched with the year from the disc name, then with the year before it (a disc is
+often released the year after the film), then without a year. A year-less result is not a
+weaker match: every hit still has to confirm the disc. A movie is mapped automatically only
+when exactly one hit confirms it — the longest title is at least 1.3 times as long as the
+second longest and its duration is within ten percent of the TMDB runtime. Two films that fit
+one disc equally well are a tie the operator resolves; the first hit is never taken.
+
+A television disc is mapped automatically only when its candidates, in source file name
+order, fit one contiguous window of the episodes in order: each title within three minutes or
+eight percent of the episode at the same position, whichever is larger. Order is what
+identifies an episode when the runtimes are alike, which is the common case for a season of
+equal-length episodes. Episodes that another disc of the same show and season already
+assigned are not part of the window, so a second disc continues the set instead of mapping
+onto published episodes. A window that starts right after the highest assigned episode wins a
+tie, because discs are usually handled in order. When no window fits, each title is paired
+with its closest free episode, so a disc whose titles are not contiguous still maps. The
+candidate set uses the same `min_title_seconds`, play-all, and duplicate rules as the manual
+prefill.
 
 When either condition fails, the disc stays in `needs_info` with the reason `mapping`, and the
 review form keeps the manual suggestion. A lookup failure is logged and never fails the scan:
@@ -195,8 +208,9 @@ result is kept in memory until the operator saves the mapping; the ordinary mapp
 then stores the mapping, and for a television disc the show and season as well. A selection
 that does not confirm every title returns the notes and a prefilled form rather than a saved
 mapping, so the operator corrects the episode numbers or the main feature in the same form. A
-changed kind or season drops the remembered result instead of storing metadata that no longer
-answers the decision.
+changed kind drops the remembered result, and a changed season re-runs the lookup for the same
+result: episode numbers and titles belong to the season, so storing the old decision under a
+new season would name one season with the episodes of another.
 
 ## Manual mapping
 
@@ -770,12 +784,13 @@ pipeline is exercised:
 
 - A generic disc label yields no automatic metadata lookup. Those discs are resolved with
   the manual TMDB search or mapped entirely by hand.
-- A movie needs a year in its disc name to be mapped automatically, because a title-only
-  search cannot tell a remake from the original. A disc without one is mapped manually.
-- Automatic episode assignment needs runtimes that differ enough to identify one episode. A
-  disc whose episode runtimes are too close is left for manual mapping.
+- Two films can fit one disc equally well (a remake and the original, both published). The
+  lookup then waits instead of taking the first hit; the operator picks.
+- Automatic episode assignment needs the titles to fit a window of the season in order. A
+  disc whose titles are out of order, or that does not start where the season continues and
+  fits several windows equally well, is left for manual mapping.
 - A disc inserted out of order can still get the wrong episode numbers when the runtimes do
-  not identify the episodes. The operator corrects the form before applying it.
+  not tell the windows apart. The operator corrects the form before applying it.
 - The manual TMDB search matches a selected result by the same duration rules as the automatic
   lookup. A result that does not confirm the titles leaves the prefilled form for correction.
 - A disc with one long play-all title cannot be split. The split and remap actions are not

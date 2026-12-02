@@ -94,7 +94,7 @@ func TestTVPlanMapsEpisodesByRuntime(t *testing.T) {
 		{Number: 2, Title: "Second", Runtime: 44 * time.Minute},
 	}}
 
-	plan, err := TV(disc, show, season, planConfig(), 0)
+	plan, err := TV(disc, show, season, planConfig(), nil)
 	if err != nil {
 		t.Fatalf("TV: %v", err)
 	}
@@ -131,7 +131,7 @@ func TestTVPlanFallsBackToContinuingNumbers(t *testing.T) {
 		{Number: 2, Title: "Second", Runtime: 44 * time.Minute},
 	}}
 
-	plan, err := TV(disc, show, season, planConfig(), 5)
+	plan, err := TV(disc, show, season, planConfig(), []int{1, 2, 3, 4, 5})
 	if err != nil {
 		t.Fatalf("TV: %v", err)
 	}
@@ -144,5 +144,163 @@ func TestTVPlanFallsBackToContinuingNumbers(t *testing.T) {
 	}
 	if !strings.Contains(plan.Assignments[0].OutPath, "Season 02") {
 		t.Errorf("out path = %q", plan.Assignments[0].OutPath)
+	}
+}
+
+// TestTVPlanConfirmsEquallyLongEpisodesInOrder is the case that used to force
+// manual mapping: two episodes of the same length cannot be told apart by
+// runtime, but the disc plays them in order.
+func TestTVPlanConfirmsEquallyLongEpisodesInOrder(t *testing.T) {
+	disc := domain.DiscInfo{Titles: []domain.TitleInfo{
+		{SourceFileName: "C1", Duration: 55*time.Minute + 12*time.Second, SegmentMap: []string{"1"}},
+		{SourceFileName: "C2", Duration: 55*time.Minute + 10*time.Second, SegmentMap: []string{"2"}},
+	}}
+	show := domain.Show{TMDBID: 1, Name: "A Show", Year: 2011}
+	season := domain.Season{Number: 1, Episodes: []domain.Episode{
+		{Number: 1, Title: "One", Runtime: 55 * time.Minute},
+		{Number: 2, Title: "Two", Runtime: 55 * time.Minute},
+	}}
+
+	plan, err := TV(disc, show, season, planConfig(), nil)
+	if err != nil {
+		t.Fatalf("TV: %v", err)
+	}
+	if plan.Reason != domain.ReasonNone {
+		t.Fatalf("reason = %q, notes = %v", plan.Reason, plan.Notes)
+	}
+	byName := map[string]Assignment{}
+	for _, assignment := range plan.Assignments {
+		byName[assignment.SourceFileName] = assignment
+	}
+	if got := byName["C1"]; got.Episode != 1 || got.EpisodeTitle != "One" {
+		t.Errorf("C1 = %+v, want episode 1", got)
+	}
+	if got := byName["C2"]; got.Episode != 2 || got.EpisodeTitle != "Two" {
+		t.Errorf("C2 = %+v, want episode 2", got)
+	}
+}
+
+// TestTVPlanContinuesAfterTheEpisodesOfAnotherDisc covers the second disc of a
+// season: it continues after the episodes the first disc assigned instead of
+// mapping onto them again.
+func TestTVPlanContinuesAfterTheEpisodesOfAnotherDisc(t *testing.T) {
+	disc := domain.DiscInfo{Titles: []domain.TitleInfo{
+		{SourceFileName: "C1", Duration: 45 * time.Minute, SegmentMap: []string{"1"}},
+		{SourceFileName: "C2", Duration: 44*time.Minute + 30*time.Second, SegmentMap: []string{"2"}},
+	}}
+	show := domain.Show{TMDBID: 1, Name: "A Show", Year: 2011}
+	episodes := make([]domain.Episode, 0, 6)
+	for number := 1; number <= 6; number++ {
+		episodes = append(episodes, domain.Episode{Number: number, Runtime: 45 * time.Minute})
+	}
+	season := domain.Season{Number: 1, Episodes: episodes}
+
+	plan, err := TV(disc, show, season, planConfig(), []int{1, 2})
+	if err != nil {
+		t.Fatalf("TV: %v", err)
+	}
+	if plan.Reason != domain.ReasonNone {
+		t.Fatalf("reason = %q, notes = %v", plan.Reason, plan.Notes)
+	}
+	byName := map[string]Assignment{}
+	for _, assignment := range plan.Assignments {
+		byName[assignment.SourceFileName] = assignment
+	}
+	if got := byName["C1"]; got.Episode != 3 {
+		t.Errorf("C1 = %+v, want episode 3", got)
+	}
+	if got := byName["C2"]; got.Episode != 4 {
+		t.Errorf("C2 = %+v, want episode 4", got)
+	}
+}
+
+// TestTVPlanDoesNotReuseEpisodesOfAnotherDisc keeps a second disc from claiming
+// episodes that are already published, even when its titles would fit them.
+func TestTVPlanDoesNotReuseEpisodesOfAnotherDisc(t *testing.T) {
+	disc := domain.DiscInfo{Titles: []domain.TitleInfo{
+		{SourceFileName: "C1", Duration: 45 * time.Minute},
+		{SourceFileName: "C2", Duration: 45 * time.Minute},
+	}}
+	show := domain.Show{TMDBID: 1, Name: "A Show", Year: 2011}
+	season := domain.Season{Number: 1, Episodes: []domain.Episode{
+		{Number: 1, Runtime: 45 * time.Minute},
+		{Number: 2, Runtime: 45 * time.Minute},
+	}}
+
+	plan, err := TV(disc, show, season, planConfig(), []int{1, 2})
+	if err != nil {
+		t.Fatalf("TV: %v", err)
+	}
+	if plan.Reason != domain.ReasonMapping {
+		t.Fatalf("reason = %q, want mapping", plan.Reason)
+	}
+	if len(plan.Notes) == 0 || !strings.Contains(plan.Notes[0], "already assigned") {
+		t.Errorf("notes = %v, want the completed season to be named", plan.Notes)
+	}
+	for _, assignment := range plan.Assignments {
+		if assignment.Episode == 1 || assignment.Episode == 2 {
+			t.Errorf("title %s was mapped onto a taken episode: %+v", assignment.SourceFileName, assignment)
+		}
+	}
+}
+
+// TestTVPlanWaitsWhenNoWindowContinuesTheSeason covers a disc that fits
+// several windows and none of them is the next one: a guess would be as likely
+// wrong as right, so the disc waits.
+func TestTVPlanWaitsWhenNoWindowContinuesTheSeason(t *testing.T) {
+	disc := domain.DiscInfo{Titles: []domain.TitleInfo{
+		{SourceFileName: "C1", Duration: 45 * time.Minute},
+		{SourceFileName: "C2", Duration: 45 * time.Minute},
+	}}
+	show := domain.Show{TMDBID: 1, Name: "A Show", Year: 2011}
+	episodes := make([]domain.Episode, 0, 6)
+	for number := 1; number <= 6; number++ {
+		episodes = append(episodes, domain.Episode{Number: number, Runtime: 45 * time.Minute})
+	}
+	season := domain.Season{Number: 1, Episodes: episodes}
+
+	// Episode 6 is taken by another disc, so the next episode is 7, which the
+	// season does not have.
+	plan, err := TV(disc, show, season, planConfig(), []int{6})
+	if err != nil {
+		t.Fatalf("TV: %v", err)
+	}
+	if plan.Reason != domain.ReasonMapping {
+		t.Fatalf("reason = %q, want mapping", plan.Reason)
+	}
+}
+
+// TestTVPlanFallsBackToTheClosestEpisodes covers a disc whose titles are not a
+// contiguous run of a season.
+func TestTVPlanFallsBackToTheClosestEpisodes(t *testing.T) {
+	disc := domain.DiscInfo{Titles: []domain.TitleInfo{
+		{SourceFileName: "C1", Duration: 50 * time.Minute},
+		{SourceFileName: "C2", Duration: 60 * time.Minute},
+	}}
+	show := domain.Show{TMDBID: 1, Name: "A Show", Year: 2011}
+	season := domain.Season{Number: 1, Episodes: []domain.Episode{
+		{Number: 1, Title: "One", Runtime: 45 * time.Minute},
+		{Number: 2, Title: "Two", Runtime: 50 * time.Minute},
+		{Number: 3, Title: "Three", Runtime: 45 * time.Minute},
+		{Number: 4, Title: "Four", Runtime: 45 * time.Minute},
+		{Number: 5, Title: "Five", Runtime: 60 * time.Minute},
+	}}
+
+	plan, err := TV(disc, show, season, planConfig(), nil)
+	if err != nil {
+		t.Fatalf("TV: %v", err)
+	}
+	if plan.Reason != domain.ReasonNone {
+		t.Fatalf("reason = %q, notes = %v", plan.Reason, plan.Notes)
+	}
+	byName := map[string]Assignment{}
+	for _, assignment := range plan.Assignments {
+		byName[assignment.SourceFileName] = assignment
+	}
+	if got := byName["C1"]; got.Episode != 2 || got.EpisodeTitle != "Two" {
+		t.Errorf("C1 = %+v, want episode 2", got)
+	}
+	if got := byName["C2"]; got.Episode != 5 || got.EpisodeTitle != "Five" {
+		t.Errorf("C2 = %+v, want episode 5", got)
 	}
 }

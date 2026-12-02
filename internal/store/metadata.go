@@ -158,21 +158,59 @@ func pruneOrphanedMetadata(ctx context.Context, tx *sql.Tx) error {
 	return nil
 }
 
-// AssignedEpisodesByTMDB returns the highest episode number that confirmed
-// mappings of this show and season have assigned. It reads only stored discs,
-// so a lookup that has not saved a mapping yet starts at zero.
-func (db *DB) AssignedEpisodesByTMDB(ctx context.Context, tmdbID int, season int) (int, error) {
-	var highest sql.NullInt64
-	err := db.sql.QueryRowContext(ctx, `
-		SELECT MAX(t.episode)
+// AssignedEpisodes returns the episode numbers of one show and season that
+// other discs have already assigned. The disc that is being planned is
+// excluded: its own earlier mapping must not make its episodes look taken when
+// it is reset and looked up again.
+func (db *DB) AssignedEpisodes(ctx context.Context, tmdbID, season int, exceptDiscID string) ([]int, error) {
+	rows, err := db.sql.QueryContext(ctx, `
+		SELECT DISTINCT t.episode
 		FROM titles t
 		JOIN discs d ON d.id = t.disc_id
 		JOIN shows s ON s.id = d.show_id
-		WHERE s.tmdb_id = ? AND d.season = ? AND t.role = 'episode'`,
-		tmdbID, season,
-	).Scan(&highest)
+		WHERE s.tmdb_id = ? AND d.season = ? AND t.role = 'episode'
+		  AND t.episode IS NOT NULL AND t.episode > 0 AND d.id <> ?
+		ORDER BY t.episode`,
+		tmdbID, season, exceptDiscID,
+	)
 	if err != nil {
-		return 0, fmt.Errorf("store: assigned episodes of TMDB show %d season %d: %w", tmdbID, season, err)
+		return nil, fmt.Errorf("store: assigned episodes of TMDB show %d season %d: %w", tmdbID, season, err)
 	}
-	return int(highest.Int64), nil
+	defer rows.Close()
+
+	var episodes []int
+	for rows.Next() {
+		var number int
+		if err := rows.Scan(&number); err != nil {
+			return nil, fmt.Errorf("store: assigned episodes of TMDB show %d season %d: %w", tmdbID, season, err)
+		}
+		episodes = append(episodes, number)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: assigned episodes of TMDB show %d season %d: %w", tmdbID, season, err)
+	}
+	return episodes, nil
+}
+
+// LastSeasonByTMDB returns the season of the most recently seen disc of a
+// show. The automatic lookup uses it when the disc name carries no season
+// marker: the next disc of a set usually belongs to the season the operator is
+// working through, and continuing that season keeps the episode numbering.
+func (db *DB) LastSeasonByTMDB(ctx context.Context, tmdbID int) (int, bool, error) {
+	var season sql.NullInt64
+	err := db.sql.QueryRowContext(ctx, `
+		SELECT d.season
+		FROM discs d
+		JOIN shows s ON s.id = d.show_id
+		WHERE s.tmdb_id = ? AND d.season > 0
+		ORDER BY d.last_seen_at DESC, d.updated_at DESC
+		LIMIT 1`, tmdbID,
+	).Scan(&season)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, fmt.Errorf("store: last season of TMDB show %d: %w", tmdbID, err)
+	}
+	return int(season.Int64), true, nil
 }

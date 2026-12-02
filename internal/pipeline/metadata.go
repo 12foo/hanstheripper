@@ -29,18 +29,14 @@ type metadataCandidate struct {
 	Season int
 }
 
-// metadataMatch is one resolved TMDB result together with the cached season
-// that confirmed it. It exists only while the lookup runs; a show and its
-// season are stored only after the mapping is written.
+// metadataMatch is one resolved TMDB result together with the identity the
+// disc row keeps. It exists only while the lookup runs.
 type metadataMatch struct {
 	Kind     domain.Kind
 	Title    string
 	Year     int
-	Season   int
 	TMDBID   int
 	TMDBJSON string
-	Show     *domain.Show
-	Episodes *domain.Season
 }
 
 var (
@@ -90,10 +86,14 @@ var (
 	}
 )
 
-// lookupMetadata searches TMDB for the disc and applies the mapping when the
-// metadata confirms the titles. A disc whose name yields no candidate, whose
-// lookup fails, or whose titles do not fit the metadata stays in review with
-// the manual prefill it had before.
+// lookupMetadata searches TMDB for a movie disc and applies the mapping when
+// the metadata confirms the titles. A disc whose name yields no candidate,
+// whose lookup fails, or whose titles do not fit the metadata stays in review
+// with the manual prefill it had before.
+//
+// A television disc is never looked up automatically. Episode matching from
+// runtimes is not reliable enough to decide a disc without the operator, so a
+// disc with a season marker or a play-all always stays in review.
 //
 // A failure here is not a scan failure. The disc was read successfully, and a
 // metadata problem must not send the operator back to the drive.
@@ -119,42 +119,36 @@ func (w *analyzer) lookupMetadata(ctx context.Context, disc domain.Disc, info do
 
 	// A play-all makes the disc a television disc: a disc that plays several
 	// titles one after another in one title is a set of episodes, however the
-	// label is written. It is the only structural evidence available here, and
-	// it is strong enough to search the show first instead of the movie.
-	playAllTV := false
+	// label is written. It is the only structural evidence available here.
+	tvDisc := false
 	if playAll, ok := mapping.FindPlayAll(info.Titles, cfg.MinTitleSeconds); ok {
-		playAllTV = true
+		tvDisc = true
 		w.app.log.Info("the disc has a play-all title", "disc", disc.ID,
 			"title", playAll.SourceFileName, "episodes", len(playAll.Episodes))
-		logMetadata(logFile, "metadata: %s plays %d titles in a row, so the disc is searched as a show first",
+		logMetadata(logFile, "metadata: %s plays %d titles in a row, so the disc is a television disc",
 			playAll.SourceFileName, len(playAll.Episodes))
+	}
+	for _, candidate := range candidates {
+		if candidate.Season > 0 {
+			tvDisc = true
+			break
+		}
+	}
+	if tvDisc {
+		w.app.log.Info("metadata lookup skipped", "disc", disc.ID,
+			"reason", "a television disc always waits for the operator")
+		logMetadata(logFile, "metadata: the disc is a television disc, so it stays in review")
+		return
 	}
 
 	for _, candidate := range candidates {
 		if lookupCtx.Err() != nil {
 			return
 		}
-		logMetadata(logFile, "metadata: searching %q (year %d, season %d) from %s",
-			candidate.Name, candidate.Year, candidate.Season, candidate.Source)
-
-		// A season marker makes the disc a television disc first, and so does
-		// a play-all. Without either, a movie is the better default: a false
-		// television match needs several episode runtimes to agree, while a
-		// false movie match needs one runtime.
-		if candidate.Season > 0 || playAllTV {
-			if w.tryShow(lookupCtx, disc, info, titles, cfg, candidate, logFile) {
-				return
-			}
-			if w.tryMovie(lookupCtx, disc, info, titles, cfg, candidate, logFile) {
-				return
-			}
-		} else {
-			if w.tryMovie(lookupCtx, disc, info, titles, cfg, candidate, logFile) {
-				return
-			}
-			if w.tryShow(lookupCtx, disc, info, titles, cfg, candidate, logFile) {
-				return
-			}
+		logMetadata(logFile, "metadata: searching %q (year %d) from %s",
+			candidate.Name, candidate.Year, candidate.Source)
+		if w.tryMovie(lookupCtx, disc, info, titles, cfg, candidate, logFile) {
+			return
 		}
 	}
 }
@@ -287,115 +281,9 @@ func (w *analyzer) tryMovie(ctx context.Context, disc domain.Disc, info domain.D
 	return false
 }
 
-// tryShow searches for a television show and applies the mapping when the
-// candidates fit the season's free episodes in order. A disc without a season
-// marker continues the season of the most recently seen disc of the show. It
-// reports whether a mapping was written.
-func (w *analyzer) tryShow(ctx context.Context, disc domain.Disc, info domain.DiscInfo, titles []domain.Title, cfg config.Config, candidate metadataCandidate, logFile *os.File) bool {
-	client := w.app.Metadata()
-	hits, err := client.SearchShow(ctx, candidate.Name, cfg.DefaultLanguage)
-	if err != nil {
-		w.app.log.Warn("TMDB show search failed", "disc", disc.ID, "query", candidate.Name, "error", err)
-		logMetadata(logFile, "metadata: show search failed: %v", err)
-		return false
-	}
-
-	seasonNumber := candidate.Season
-	seasonFromLabel := seasonNumber > 0
-	if seasonNumber == 0 {
-		seasonNumber = 1
-	}
-
-	for i, hit := range hits {
-		if i >= 5 {
-			break
-		}
-		if candidate.Year > 0 && hit.Year != 0 && absoluteInt(hit.Year-candidate.Year) > 1 {
-			continue
-		}
-
-		// The disc name says nothing about the season. The disc is most likely
-		// the next one of the set the operator is working through, so continue
-		// with the season of the most recently seen disc of this show instead
-		// of restarting at season one.
-		if !seasonFromLabel {
-			seasonNumber = 1
-			if last, found, err := w.app.deps.Store.LastSeasonByTMDB(ctx, hit.TMDBID); err != nil {
-				w.app.log.Warn("could not read the last season of the show",
-					"disc", disc.ID, "tmdb_id", hit.TMDBID, "error", err)
-			} else if found {
-				seasonNumber = last
-				logMetadata(logFile, "metadata: no season in the disc name, continuing with season %d of show %d",
-					seasonNumber, hit.TMDBID)
-			}
-		}
-
-		show := domain.Show{TMDBID: hit.TMDBID, Name: hit.Name, Year: hit.Year}
-		showID := int64(0)
-		if cached, found, err := w.app.deps.Store.ShowByTMDB(ctx, hit.TMDBID); err != nil {
-			w.app.log.Warn("could not read the cached show", "disc", disc.ID, "tmdb_id", hit.TMDBID, "error", err)
-		} else if found {
-			showID = cached.ID
-		}
-
-		season := domain.Season{Number: seasonNumber, Language: cfg.DefaultLanguage}
-		cached := false
-		if showID != 0 {
-			season, cached, err = w.app.deps.Store.Season(ctx, showID, seasonNumber, cfg.DefaultLanguage)
-			if err != nil {
-				w.app.log.Warn("could not read the cached season", "disc", disc.ID, "error", err)
-				continue
-			}
-		}
-		if !cached {
-			season, err = client.Season(ctx, hit.TMDBID, seasonNumber, cfg.DefaultLanguage)
-			if err != nil {
-				w.app.log.Warn("TMDB season lookup failed",
-					"disc", disc.ID, "tmdb_id", hit.TMDBID, "season", seasonNumber, "error", err)
-				logMetadata(logFile, "metadata: season %d of show %d failed: %v", seasonNumber, hit.TMDBID, err)
-				continue
-			}
-		}
-
-		taken, err := w.app.deps.Store.AssignedEpisodes(ctx, hit.TMDBID, seasonNumber, disc.ID)
-		if err != nil {
-			w.app.log.Warn("could not read assigned episodes", "disc", disc.ID, "error", err)
-		}
-
-		plan, err := mapping.TV(info, show, season, cfg, 0, taken, 0)
-		if err != nil {
-			w.app.log.Warn("television mapping failed", "disc", disc.ID, "tmdb_id", hit.TMDBID, "error", err)
-			logMetadata(logFile, "metadata: show %d does not fit: %v", hit.TMDBID, err)
-			continue
-		}
-		if plan.Reason != domain.ReasonNone {
-			logMetadata(logFile, "metadata: show %q season %d did not confirm: %s",
-				show.Name, seasonNumber, strings.Join(plan.Notes, "; "))
-			continue
-		}
-
-		encoded, _ := json.Marshal(map[string]any{"show": show, "season": seasonNumber})
-		logMetadata(logFile, "metadata: matched show %q (%d) season %d, TMDB id %d",
-			show.Name, show.Year, seasonNumber, show.TMDBID)
-		return w.applyPlan(ctx, disc, titles, cfg, plan, metadataMatch{
-			Kind:     domain.KindTV,
-			Title:    show.Name,
-			Year:     show.Year,
-			Season:   seasonNumber,
-			TMDBID:   show.TMDBID,
-			TMDBJSON: string(encoded),
-			Show:     &show,
-			Episodes: &season,
-		}, logFile)
-	}
-	return false
-}
-
-// applyPlan writes an automatic mapping. A television show and its season are
-// stored only here, after the plan has confirmed the titles, so an
-// unsuccessful lookup leaves no metadata behind. The stream selection check
-// is the same one the manual endpoint applies, so an automatic decision
-// cannot send a title without audio to the rip stage.
+// applyPlan writes an automatic movie mapping. The stream selection check is
+// the same one the manual endpoint applies, so an automatic decision cannot
+// send a title without audio to the rip stage.
 func (w *analyzer) applyPlan(ctx context.Context, disc domain.Disc, titles []domain.Title, cfg config.Config, plan mapping.Plan, match metadataMatch, logFile *os.File) bool {
 
 	if w.app.deps.Store == nil {
@@ -411,22 +299,12 @@ func (w *analyzer) applyPlan(ctx context.Context, disc domain.Disc, titles []dom
 		Kind:          match.Kind,
 		Title:         match.Title,
 		Year:          match.Year,
-		Season:        match.Season,
 		SelectionRule: selection.New(cfg.AudioLangs, cfg.SubtitleLangs).String(),
 		State:         domain.DiscReady,
 		Reason:        domain.ReasonNone,
 		MetadataSet:   true,
 		TMDBID:        match.TMDBID,
 		TMDBJSON:      match.TMDBJSON,
-	}
-
-	if match.Kind == domain.KindTV {
-		if match.Show == nil || match.Episodes == nil {
-			w.app.log.Error("the television mapping has no show or season", "disc", disc.ID)
-			return false
-		}
-		stored.Show = match.Show
-		stored.SeasonInfo = match.Episodes
 	}
 
 	for _, assignment := range plan.Assignments {
@@ -461,7 +339,7 @@ func (w *analyzer) applyPlan(ctx context.Context, disc domain.Disc, titles []dom
 	}
 
 	w.app.log.Info("disc mapped from metadata",
-		"disc", disc.ID, "title", match.Title, "year", match.Year, "season", match.Season,
+		"disc", disc.ID, "title", match.Title, "year", match.Year,
 		"state", stored.State, "reason", stored.Reason)
 	w.app.deps.Bus.Publish(event.Event{Type: event.DiscChanged, DiscID: disc.ID, At: time.Now()})
 	w.app.Wake()
@@ -573,11 +451,4 @@ func logMetadata(logFile *os.File, format string, args ...any) {
 		return
 	}
 	fmt.Fprintf(logFile, "META: "+format+"\n", args...)
-}
-
-func absoluteInt(value int) int {
-	if value < 0 {
-		return -value
-	}
-	return value
 }

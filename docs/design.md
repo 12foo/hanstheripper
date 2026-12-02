@@ -47,10 +47,10 @@ Implemented:
   `device`.
 - The web interface, embedded into the binary and optionally served from disk.
 - Disc scanning, content hashing, MakeMKV info parsing, and analysis logs.
-- TMDB metadata lookup, with automatic movie and episode assignment when the runtimes (and,
-  for a season disc, the order of the titles) confirm the result.
-- A manual TMDB search in the review view for discs the automatic lookup leaves unresolved.
-  Selecting a result prefills the mapping; the operator still saves it.
+- TMDB metadata lookup, with automatic movie assignment when the runtime confirms the result.
+  Television discs are never assigned automatically; the operator reviews every one.
+- A manual TMDB search in the review view for the discs that wait in review. Selecting a
+  result prefills the mapping; the operator still saves it.
 - Manual movie and television mapping, including prefill suggestions, for the discs that the
   lookup leaves unresolved.
 - Language-based stream selection, written into MakeMKV's `settings.conf`.
@@ -147,7 +147,8 @@ A scan does the following:
 6. Insert a new disc as `needs_info` with reason `mapping`, or refresh the label, format, and
    last-seen time of an existing unfinished disc without touching its titles or work.
 7. For a new disc, look up its name on TMDB and apply the automatic mapping when the metadata
-   confirms it. A disc that is already known is not looked up again.
+   confirms a movie. A television disc is not looked up automatically; it waits in review. A
+   disc that is already known is not looked up again.
 
 There is no provisional identity fallback. A failed mount, an unreadable navigation file, or
 a failed MakeMKV info run is reported as a scan error in the drive status. No disc record is
@@ -177,16 +178,16 @@ A year in brackets, or one at the end of a label after a separator, is removed b
 search and used to confirm the result. A four-digit number at the start of a title is left
 alone, because it is more often part of the title (`2001: A Space Odyssey`, `1917`). A season
 marker (`Season 2`, `Staffel 2`, `S2`) makes the disc a television disc. So does a play-all,
-which is a structural statement rather than a guess about the label. Without either, a movie
-is tried first and a show second, because a false television match needs several episode
-runtimes to agree while a false movie match needs one.
+which is a structural statement rather than a guess about the label. A television disc is not
+looked up automatically: episode matching from runtimes is not reliable enough to decide the
+disc, so it stays in review for the operator. A disc without either marker is searched as a
+movie.
 
-The lookup reads the movie record, or the show record and one season. A show and its season
-are stored only when a mapping is written, together with the disc's show reference. Stored
-rows are reused by later discs of the same season, so one request serves the whole season. A
-television disc whose label carries no season marker continues the season of the most
-recently seen disc of the same show, because that is the set the operator is working through.
-The disc row keeps the TMDB id and a short summary of the match in `tmdb_json`.
+The automatic lookup reads only the movie record. A show and its season are read when the
+operator selects a result in the review form, and are stored only when a mapping is written,
+together with the disc's show reference. Stored rows are reused by later discs of the same
+season, so one request serves the whole season. The disc row keeps the TMDB id and a short
+summary of the match in `tmdb_json`.
 
 A movie is searched with the year from the disc name, then with the year before it (a disc is
 often released the year after the film), then without a year. A year-less result is not a
@@ -196,27 +197,29 @@ second longest, counting only first angles, and its duration is within ten perce
 TMDB runtime. Two films that fit one disc equally well are a tie the operator resolves; the
 first hit is never taken.
 
-A television disc is mapped automatically only when its candidates fit one contiguous window
-of the episodes in order: each title within three minutes or eight percent of the episode at
-the same position, whichever is larger. The order of the candidates is the order the disc
-plays its titles in: a detected play-all gives it, and otherwise it is the source file name
-order. Order is what identifies an episode when the runtimes are alike, which is the common
-case for a season of equal-length episodes. Episodes that another disc of the same show and
-season already assigned are not part of the window, so a second disc continues the set
-instead of mapping onto published episodes. A window that starts right after the highest
-assigned episode wins a tie, because discs are usually handled in order. When no window fits,
-each title is paired with its closest free episode, so a disc whose titles are not contiguous
-still maps. The candidate set uses the same `min_title_seconds`, play-all, duplicate, and
-angle rules as the manual prefill.
+A television suggestion pairs the candidates with the season's episodes only when they fit
+one contiguous window of the episodes in order: each title within three minutes or eight
+percent of the episode at the same position, whichever is larger. The order of the candidates
+is the order the disc plays its titles in: a detected play-all gives it, and otherwise it is
+the source file name order. Order is what identifies an episode when the runtimes are alike,
+which is the common case for a season of equal-length episodes. Episodes that another disc of
+the same show and season already assigned are not part of the window, so a second disc
+continues the set instead of mapping onto published episodes. A window that starts right
+after the highest assigned episode wins a tie, because discs are usually handled in order.
+When no window fits, each title is paired with its closest free episode, so a disc whose
+titles are not contiguous still maps. The candidate set uses the same `min_title_seconds`,
+play-all, duplicate, and angle rules as the manual prefill.
 
-When either condition fails, the disc stays in `needs_info` with the reason `mapping`, and the
-review form keeps the manual suggestion. A lookup failure is logged and never fails the scan:
-the disc was read successfully, and a metadata problem must not send the operator back to the
-drive. A mapping that resolves is stored like a manual one, including the check that no
-produced title would be ripped without audio.
+When the movie condition fails, the disc stays in `needs_info` with the reason `mapping`, and
+the review form keeps the manual suggestion. A television disc always stays there until the
+operator saves a mapping. A lookup failure is logged and never fails the scan: the disc was
+read successfully, and a metadata problem must not send the operator back to the drive. A
+movie mapping that resolves is stored like a manual one, including the check that no produced
+title would be ripped without audio.
 
-When the automatic lookup leaves a disc unresolved, the review view offers a TMDB search. The
-search returns movie and show hits. Selecting one turns it into a mapping suggestion from the
+For a television disc, and for a movie the automatic lookup does not confirm, the review view
+offers a TMDB search. The search returns movie and show hits. Selecting one turns it into a
+mapping suggestion from the
 disc's own titles: `POST /api/discs/{id}/mapping/lookup` fetches the metadata, matches it
 against the titles, and answers with a decision and any notes. It writes nothing. The selected
 result is kept in memory until the operator saves the mapping; the ordinary mapping endpoint
@@ -227,18 +230,19 @@ changed kind drops the remembered result, and a changed season re-runs the looku
 result: episode numbers and titles belong to the season, so storing the old decision under a
 new season would name one season with the episodes of another.
 
-For a television disc the lookup starts at the lowest episode number the form holds, meaning
-the lowest episode number among the titles that are marked as episodes, when that number is
-above one. This is what lets the operator map a disc that is not the first of a season before
-the earlier discs are known. The start bounds the free episode list: everything before it is
-out of reach, and the fallback numbering begins there when the runtimes do not confirm a
-window. A form that starts at one, has no episode numbers, or has no titles marked as
-episodes sends no start, and the lookup continues after the episodes other discs assigned;
-one is the prefill's default, so it is not a hint. When the start lands on episodes another
-disc already assigned, the lookup answers with a note that names the conflict and leaves the
-plan unresolved instead of shifting the window past it; a start past the end of the season is
-reported the same way. A disc that is not the first of its season therefore needs its starting
-episode set before the search.
+For a television disc the lookup starts at the lowest episode number the operator typed into
+the form, including one. This is what lets the operator map a disc that is not the first of a
+season before the earlier discs are known. The start bounds the free episode list: everything
+before it is out of reach, and the fallback numbering begins there when the runtimes do not
+confirm a window. A form without a typed episode number sends no start, and the lookup
+continues after the episodes other discs assigned; the prefill's numbers are a suggestion, so
+they are not a hint. When the start lands on episodes another disc already assigned, the
+lookup answers with a note that names the conflict and leaves the plan unresolved instead of
+shifting the window past it; a start past the end of the season is reported the same way. A
+disc that is not the first of its season therefore needs its starting episode typed before
+the search. The lookup keeps the episode numbers the operator typed and replaces only their
+episode titles from the selected season; the plan's numbers are used for titles the operator
+did not number.
 
 ## Manual mapping
 
@@ -862,15 +866,17 @@ pipeline is exercised:
   the manual TMDB search or mapped entirely by hand.
 - Two films can fit one disc equally well (a remake and the original, both published). The
   lookup then waits instead of taking the first hit; the operator picks.
-- Automatic episode assignment needs the titles to fit a window of the season in order. A
-  disc whose titles are out of order, or that does not start where the season continues and
-  fits several windows equally well, is left for manual mapping.
-- A disc inserted out of order can still get the wrong episode numbers when the runtimes do
-  not tell the windows apart and the automatic lookup is the only source. The manual TMDB
-  search uses the lowest episode number in the form as its start, so the operator sets the
-  starting episode before the search.
-- The manual TMDB search matches a selected result by the same duration rules as the automatic
-  lookup. A result that does not confirm the titles leaves the prefilled form for correction.
+- A television suggestion needs the titles to fit a window of the season in order. A disc
+  whose titles are out of order, or that does not start where the season continues and fits
+  several windows equally well, is left for manual mapping. The suggestion is never applied
+  automatically.
+- A disc inserted out of order can get the wrong episode numbers when the runtimes do not tell
+  the windows apart. The lookup starts at the lowest number the operator typed into the form,
+  so the operator sets the starting episode before the search. The numbers the operator typed
+  are kept and only their episode titles are replaced.
+- The manual TMDB search matches a selected result by the same duration rules the mapping
+  uses elsewhere. A result that does not confirm the titles leaves the prefilled form for
+  correction.
 - A disc with one long play-all title cannot be split. The split and remap actions are not
   implemented.
 - A movie split across two playlists or two physical discs is not stitched.

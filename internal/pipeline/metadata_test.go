@@ -171,7 +171,10 @@ func TestAnalyzerMapsAMovieFromMetadata(t *testing.T) {
 	}
 }
 
-func TestAnalyzerMapsASeasonFromMetadata(t *testing.T) {
+// A television disc is never mapped by the scan, however well the episode
+// runtimes fit. Episode matching needs the operator, so the disc waits in
+// review and no show is stored.
+func TestAnalyzerLeavesATelevisionDiscInReview(t *testing.T) {
 	root := writeDiscTree(t)
 	info := domain.DiscInfo{
 		Name: "A Show Season 2",
@@ -181,12 +184,14 @@ func TestAnalyzerMapsASeasonFromMetadata(t *testing.T) {
 			{Index: 2, SourceFileName: "00003.mpls", Duration: 89 * time.Minute, SegmentMap: []string{"1", "2"}, Tracks: audioTracks()},
 		},
 	}
+	var searches []string
 	metadata := fakeMetadata{
 		showHits: []tmdb.ShowHit{{TMDBID: 100, Name: "A Show", Year: 2011}},
 		season: domain.Season{Number: 2, Episodes: []domain.Episode{
 			{Number: 1, Title: "Pilot", Runtime: 45 * time.Minute},
 			{Number: 2, Title: "Second", Runtime: 44 * time.Minute},
 		}},
+		searches: &searches,
 	}
 	app, db, _ := testScanApp(t, Drivers{MakeMKV: fakeMakeMKV{info: info}, Metadata: metadata}, &fakeDrive{root: root})
 
@@ -200,43 +205,35 @@ func TestAnalyzerMapsASeasonFromMetadata(t *testing.T) {
 		t.Fatalf("ListDiscs: %d discs, %v", len(discs), err)
 	}
 	disc := discs[0]
-	if disc.State != domain.DiscReady {
-		t.Errorf("state = %q, want ready", disc.State)
+	if disc.State != domain.DiscNeedsInfo || disc.Reason != domain.ReasonMapping {
+		t.Errorf("disc state = %q/%q, want needs_info/mapping", disc.State, disc.Reason)
 	}
-	if disc.Kind != domain.KindTV || disc.Title != "A Show" || disc.Year != 2011 || disc.Season != 2 {
-		t.Errorf("disc metadata = %+v", disc)
+	if disc.Kind != domain.KindUnknown || disc.Season != 0 || disc.ShowID != 0 {
+		t.Errorf("disc metadata = %+v, want no mapped show", disc)
 	}
-	if disc.ShowID == 0 {
-		t.Error("the disc was not linked to a show record")
+	if len(searches) != 0 {
+		t.Errorf("searches = %v, want no automatic lookup", searches)
 	}
 
 	titles, err := db.Titles(ctx, disc.ID)
 	if err != nil {
 		t.Fatalf("Titles: %v", err)
 	}
-	if titles[0].Role != domain.RoleEpisode || titles[0].Episode != 1 || titles[0].EpisodeTitle != "Pilot" {
-		t.Errorf("first title = %+v", titles[0])
+	for _, title := range titles {
+		if title.Role != domain.RoleUnknown {
+			t.Errorf("title %s was mapped anyway: %+v", title.SourceFileName, title)
+		}
 	}
-	if titles[1].Role != domain.RoleEpisode || titles[1].Episode != 2 || titles[1].EpisodeTitle != "Second" {
-		t.Errorf("second title = %+v", titles[1])
-	}
-	if titles[2].Role != domain.RoleIgnore {
-		t.Errorf("the play-all = %+v", titles[2])
-	}
-
-	season, cached, err := db.Season(ctx, disc.ShowID, 2, "en-US")
-	if err != nil || !cached {
-		t.Fatalf("the season was not cached: cached=%v err=%v", cached, err)
-	}
-	if len(season.Episodes) != 2 {
-		t.Errorf("cached season has %d episodes", len(season.Episodes))
+	if _, found, err := db.ShowByTMDB(ctx, 100); err != nil {
+		t.Fatalf("ShowByTMDB: %v", err)
+	} else if found {
+		t.Error("the television lookup stored the show")
 	}
 }
 
-// A disc whose name carries no season marker is searched as a movie first
-// unless the disc itself says otherwise. A play-all says otherwise, and the
-// movie result here would confirm the disc if it were asked first.
-func TestAnalyzerSearchesTheShowFirstForAPlayAllDisc(t *testing.T) {
+// A play-all is structural evidence of a television disc. It is not enough to
+// map the disc without the operator, so the disc is not looked up at all.
+func TestAnalyzerDoesNotLookUpAPlayAllDisc(t *testing.T) {
 	root := writeDiscTree(t)
 	info := domain.DiscInfo{
 		Name: "A Show",
@@ -269,64 +266,23 @@ func TestAnalyzerSearchesTheShowFirstForAPlayAllDisc(t *testing.T) {
 		t.Fatalf("ListDiscs: %d discs, %v", len(discs), err)
 	}
 	disc := discs[0]
-	if disc.Kind != domain.KindTV || disc.Title != "A Show" || disc.Season != 1 {
-		t.Errorf("disc metadata = %+v, want a mapped show", disc)
+	if disc.State != domain.DiscNeedsInfo || disc.Kind != domain.KindUnknown {
+		t.Errorf("disc = %+v, want needs_info without metadata", disc)
 	}
-	if len(searches) == 0 || !strings.HasPrefix(searches[0], "show:") {
-		t.Errorf("searches = %v, want the show first", searches)
-	}
-	if len(searches) != 1 {
-		t.Errorf("searches = %v, want the movie not to be searched at all", searches)
+	if len(searches) != 0 {
+		t.Errorf("searches = %v, want no automatic lookup", searches)
 	}
 
 	titles, err := db.Titles(ctx, disc.ID)
 	if err != nil {
 		t.Fatalf("Titles: %v", err)
 	}
-	if titles[0].Episode != 1 || titles[1].Episode != 2 {
-		t.Errorf("episode numbers = %d, %d", titles[0].Episode, titles[1].Episode)
-	}
-	if titles[2].Role != domain.RoleIgnore {
-		t.Errorf("the play-all = %+v", titles[2])
-	}
-}
-
-func TestAnalyzerDoesNotStoreMetadataWhenTheSeasonDoesNotConfirm(t *testing.T) {
-	root := writeDiscTree(t)
-	info := domain.DiscInfo{
-		Name: "A Show Season 1",
-		Titles: []domain.TitleInfo{
-			{Index: 0, SourceFileName: "00001.mpls", Duration: 45 * time.Minute, Tracks: audioTracks()},
-			{Index: 1, SourceFileName: "00002.mpls", Duration: 45 * time.Minute, Tracks: audioTracks()},
-		},
-	}
-	metadata := fakeMetadata{
-		showHits: []tmdb.ShowHit{{TMDBID: 100, Name: "A Show", Year: 2011}},
-		season: domain.Season{Number: 1, Episodes: []domain.Episode{
-			{Number: 1, Title: "Pilot", Runtime: 45 * time.Minute},
-		}},
-	}
-	app, db, _ := testScanApp(t, Drivers{MakeMKV: fakeMakeMKV{info: info}, Metadata: metadata}, &fakeDrive{root: root})
-
-	ctx := context.Background()
-	if err := newAnalyzer(app).scan(ctx); err != nil {
-		t.Fatalf("scan: %v", err)
-	}
-
-	discs, err := db.ListDiscs(ctx, "")
-	if err != nil || len(discs) != 1 {
-		t.Fatalf("ListDiscs: %d discs, %v", len(discs), err)
-	}
-	if discs[0].State != domain.DiscNeedsInfo {
-		t.Errorf("disc state = %q, want needs_info", discs[0].State)
-	}
-	if _, found, err := db.ShowByTMDB(ctx, 100); err != nil {
-		t.Fatalf("ShowByTMDB: %v", err)
-	} else if found {
-		t.Error("the failed lookup stored the show")
+	for _, title := range titles {
+		if title.Role != domain.RoleUnknown {
+			t.Errorf("title %s was mapped anyway: %+v", title.SourceFileName, title)
+		}
 	}
 }
-
 func TestAnalyzerLeavesTheDiscInReviewWhenTheMetadataDoesNotFit(t *testing.T) {
 	root := writeDiscTree(t)
 	info := domain.DiscInfo{
@@ -525,10 +481,13 @@ func seedEpisodeDisc(t *testing.T, db *store.DB, show domain.Show, season domain
 	}
 }
 
-func TestAnalyzerContinuesTheSeasonOfTheLastDiscWithoutASeasonMarker(t *testing.T) {
+// A disc without a season marker is not continued automatically, even when
+// the show of the previous disc is known. The operator decides which season
+// and episodes the disc holds.
+func TestAnalyzerDoesNotContinueTheSeasonAutomatically(t *testing.T) {
 	root := writeDiscTree(t)
 	info := domain.DiscInfo{
-		// No season marker: this is the second disc of the set.
+		// No season marker: this looks like the second disc of the set.
 		Name: "A Show",
 		Titles: []domain.TitleInfo{
 			{Index: 0, SourceFileName: "00001.mpls", Duration: 45 * time.Minute, Tracks: audioTracks()},
@@ -565,18 +524,17 @@ func TestAnalyzerContinuesTheSeasonOfTheLastDiscWithoutASeasonMarker(t *testing.
 			disc = candidate
 		}
 	}
-	if disc.State != domain.DiscReady {
-		t.Fatalf("disc = %+v, want a mapped disc", disc)
-	}
-	if disc.Season != 2 {
-		t.Errorf("season = %d, want 2", disc.Season)
+	if disc.State != domain.DiscNeedsInfo || disc.Season != 0 {
+		t.Errorf("disc = %+v, want needs_info without a season", disc)
 	}
 
 	stored, err := db.Titles(ctx, disc.ID)
 	if err != nil {
 		t.Fatalf("Titles: %v", err)
 	}
-	if stored[0].Episode != 3 || stored[1].Episode != 4 {
-		t.Errorf("episodes = %d, %d, want 3, 4", stored[0].Episode, stored[1].Episode)
+	for _, title := range stored {
+		if title.Role != domain.RoleUnknown {
+			t.Errorf("title %s was mapped anyway: %+v", title.SourceFileName, title)
+		}
 	}
 }

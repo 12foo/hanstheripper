@@ -249,27 +249,3 @@ func TestAssignedEpisodesExcludesTheDiscItself(t *testing.T) {
 		t.Fatalf("assigned = %v, want [3 4]", got)
 	}
 }
-
-func TestLastSeasonByTMDBReturnsTheMostRecentlySeenSeason(t *testing.T) {
-	db := openTestDB(t)
-	ctx := context.Background()
-	now := time.Now().UTC().Truncate(time.Second)
-
-	showID := saveShowWithSeason(t, db, 100, "A Show", 1)
-	saveEpisodeDisc(t, db, "disc-1", showID, 1, []int{1, 2}, now)
-	saveEpisodeDisc(t, db, "disc-2", showID, 3, []int{1, 2}, now.Add(time.Minute))
-
-	season, found, err := db.LastSeasonByTMDB(ctx, 100)
-	if err != nil {
-		t.Fatalf("LastSeasonByTMDB: %v", err)
-	}
-	if !found || season != 3 {
-		t.Fatalf("season = %d, found = %v, want 3", season, found)
-	}
-
-	if _, found, err := db.LastSeasonByTMDB(ctx, 999); err != nil {
-		t.Fatalf("LastSeasonByTMDB: %v", err)
-	} else if found {
-		t.Error("an unknown show reported a season")
-	}
-}

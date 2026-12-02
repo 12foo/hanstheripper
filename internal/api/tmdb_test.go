@@ -317,6 +317,17 @@ func TestTMDBShowLookupSuggestsEpisodesWithoutStoringTheSeason(t *testing.T) {
 	if first["role"] != "episode" || first["episode"] != float64(1) || first["episode_title"] != "Pilot" {
 		t.Errorf("first title = %v", first)
 	}
+
+	// The season list goes along so the form can name episode numbers the
+	// operator typed, which the plan may have numbered differently.
+	episodes, _ := body["episodes"].([]any)
+	if len(episodes) != 2 {
+		t.Fatalf("episodes = %v, want the season list", body["episodes"])
+	}
+	episode := episodes[0].(map[string]any)
+	if episode["number"] != float64(1) || episode["title"] != "Pilot" {
+		t.Errorf("episode = %v", episode)
+	}
 	assertNoShowStored(t, db, 100)
 
 	// The save turns the ephemeral suggestion into the show, the season, and

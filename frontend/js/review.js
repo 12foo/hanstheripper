@@ -88,6 +88,9 @@ function toForm(decision) {
       role: title.role === 'main' || title.role === 'episode' ? title.role : 'ignore',
       episode: title.episode || null,
       episode_title: title.episode_title || '',
+      // episode_manual marks a number the operator put in the box. The prefill
+      // fills the boxes too, so only a marked number wins over a lookup.
+      episode_manual: false,
     })),
   };
 }
@@ -189,6 +192,10 @@ function toggle(disc) {
       // already said what it holds.
       editor.kindChosen = Boolean(suggestions.current);
       editor.decision = toForm(suggestions.current || suggestions.movie);
+      // A stored mapping is the operator's decision, so a later lookup must
+      // not renumber its episodes even though the numbers were not typed in
+      // this session.
+      if (suggestions.current) markStoredEpisodes(editor.decision);
     })
     .catch((error) => {
       if (state.editor && state.editor.discId === disc.id) {
@@ -322,10 +329,12 @@ function setEpisode(index, number) {
     title.role = 'ignore';
     title.episode = null;
     title.episode_title = '';
+    title.episode_manual = false;
     return;
   }
   title.role = 'episode';
   title.episode = number;
+  title.episode_manual = true;
 }
 
 // searchTMDB asks the server for candidates of the kind the form holds. The
@@ -362,19 +371,56 @@ function searchTMDB() {
     });
 }
 
-// startEpisode is the episode number the lookup should start at. The server
-// otherwise continues after the episodes another disc assigned, which numbers
-// a disc from one while the discs before it are still unknown. Zero means the
-// form starts at the first episode, which is the prefill's default, so the
-// server keeps its own rule instead of treating it as a hint.
+// markStoredEpisodes treats the numbers of a stored mapping as the operator's
+// decision, so a later lookup does not renumber them.
+function markStoredEpisodes(decision) {
+  if (!decision || decision.kind !== 'tv') return;
+  for (const title of decision.titles) {
+    if (title.role === 'episode' && title.episode > 0) title.episode_manual = true;
+  }
+}
+
+// hasManualEpisodes reports whether the operator typed an episode number into
+// the form. The prefill fills the boxes too, so only a marked number makes the
+// form authoritative over the lookup's numbering.
+function hasManualEpisodes(decision) {
+  return Boolean(
+    decision &&
+      decision.kind === 'tv' &&
+      decision.titles.some((title) => title.episode_manual && title.episode > 0),
+  );
+}
+
+// startEpisode is the episode number the lookup should start at. A form whose
+// numbers the operator typed has already decided which episodes the disc
+// holds, so the lookup starts at the lowest of them, including one. A form
+// without a typed number sends no hint, and the server continues after the
+// episodes other discs assigned.
 function startEpisode(decision) {
-  if (!decision || decision.kind !== 'tv') return 0;
+  if (!hasManualEpisodes(decision)) return 0;
   let start = 0;
   for (const title of decision.titles) {
     if (title.role !== 'episode' || !title.episode || title.episode < 1) continue;
     if (start === 0 || title.episode < start) start = title.episode;
   }
-  return start > 1 ? start : 0;
+  return start;
+}
+
+// applyManualEpisodes keeps the episode numbers in the form once the operator
+// has typed one, and takes the episode names from the season the lookup
+// resolved. The lookup still supplies the show, the season, and the titles the
+// form did not number.
+function applyManualEpisodes(next, previous, episodes) {
+  const names = new Map((episodes || []).map((episode) => [episode.number, episode.title]));
+  const before = new Map(previous.titles.map((title) => [title.source_file_name, title]));
+  for (const title of next.titles) {
+    const old = before.get(title.source_file_name);
+    if (!old || old.role !== 'episode' || !old.episode || old.episode < 1) continue;
+    title.role = 'episode';
+    title.episode = old.episode;
+    title.episode_manual = true;
+    title.episode_title = names.has(old.episode) ? names.get(old.episode) : old.episode_title;
+  }
 }
 
 // pickTMDB asks the server what the selected result would map to. The server
@@ -384,6 +430,9 @@ function startEpisode(decision) {
 function pickTMDB(result) {
   const editor = state.editor;
   if (editor.lookup.loading) return;
+
+  const previous = editor.decision;
+  const keepEpisodes = hasManualEpisodes(previous);
 
   editor.lookup.loading = true;
   editor.lookup.error = null;
@@ -405,7 +454,11 @@ function pickTMDB(result) {
     })
     .then((response) => {
       if (!state.editor || state.editor.discId !== editor.discId) return;
-      editor.decision = toForm(response.decision);
+      const next = toForm(response.decision);
+      if (keepEpisodes && next.kind === 'tv') {
+        applyManualEpisodes(next, previous, response.episodes);
+      }
+      editor.decision = next;
       editor.lookup.notes = response.notes || [];
     })
     .catch((error) => {

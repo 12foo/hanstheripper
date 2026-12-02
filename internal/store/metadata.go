@@ -197,26 +197,3 @@ func (db *DB) AssignedEpisodes(ctx context.Context, tmdbID, season int, exceptDi
 	}
 	return episodes, nil
 }
-
-// LastSeasonByTMDB returns the season of the most recently seen disc of a
-// show. The automatic lookup uses it when the disc name carries no season
-// marker: the next disc of a set usually belongs to the season the operator is
-// working through, and continuing that season keeps the episode numbering.
-func (db *DB) LastSeasonByTMDB(ctx context.Context, tmdbID int) (int, bool, error) {
-	var season sql.NullInt64
-	err := db.sql.QueryRowContext(ctx, `
-		SELECT d.season
-		FROM discs d
-		JOIN shows s ON s.id = d.show_id
-		WHERE s.tmdb_id = ? AND d.season > 0
-		ORDER BY d.last_seen_at DESC, d.updated_at DESC
-		LIMIT 1`, tmdbID,
-	).Scan(&season)
-	if errors.Is(err, sql.ErrNoRows) {
-		return 0, false, nil
-	}
-	if err != nil {
-		return 0, false, fmt.Errorf("store: last season of TMDB show %d: %w", tmdbID, err)
-	}
-	return int(season.Int64), true, nil
-}

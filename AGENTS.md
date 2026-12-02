@@ -85,19 +85,17 @@ its validation, and the configuration editor work. The database schema is applie
 
 A disc can be scanned and mapped. A scan mounts the disc read-only with udisks, computes the
 identity hash from the navigation files, runs `makemkvcon -r --minlength=0 info`, and records
-the disc and its titles. A new disc is then looked up on TMDB with the Blu-ray disc name, the
-name MakeMKV reports, and the mount label, in the language `default_language` names. A movie
-is searched with the year from the disc
-name, then the year before it, then without a year, and is mapped automatically when exactly
-one hit confirms it: the longest title dominates the second longest and its duration matches
-the TMDB runtime within ten percent. A television disc is mapped automatically when its
-candidates fit one contiguous window of the free episodes in the order the disc plays them,
-within three minutes or eight percent; episodes that another disc of the same season assigned
-are excluded, so a second disc continues the set. A disc whose label carries no season marker
-continues the season of the most recently seen disc of the show. A play-all is a title whose
-segments are the concatenation of the segments of other rippable titles and whose duration is
-the sum of theirs; it supplies the episode order, and it makes the disc a television disc, so
-the show is searched before the movie even without a season marker. A multi-angle DVD reports
+the disc and its titles. A new movie disc is then looked up on TMDB with the Blu-ray disc
+name, the name MakeMKV reports, and the mount label, in the language `default_language`
+names. A movie is searched with the year from the disc name, then the year before it, then
+without a year, and is mapped automatically when exactly one hit confirms it: the longest
+title dominates the second longest and its duration matches the TMDB runtime within ten
+percent. A television disc is never mapped automatically: a
+season marker in the label, or a play-all, makes the disc a television disc, and the scan
+leaves it in review for the operator. A play-all is a title whose segments are the
+concatenation of the segments of other rippable titles and whose duration is the sum of
+theirs; it supplies the episode order for the suggestion and the prefill. A disc without
+either marker is searched as a movie. A multi-angle DVD reports
 one title per angle of a program, all under the same source name, so the parse appends the
 angle (`C1#1`, `C1#2`). The review form maps one angle for the whole disc, showing that
 angle's titles and offering a switch when the disc has more than one; it starts on the angle
@@ -107,14 +105,16 @@ stored only when a mapping is written, so a later disc of the same season reuses
 list and continues the numbering; the stored list answers only the language it was fetched
 in, so a disc that wants another language fetches the season again and replaces it. A show
 and its seasons are removed when the last disc that refers to them is deleted or falls out
-of the history; a row that never got a disc reference is removed by the same sweep. A disc the
-lookup does not confirm stays in review, where the operator can search TMDB or say what it
-holds: a movie with one main feature, or a series with a season and one episode per title,
-prefilled from the title lengths and segment maps. For a television disc the lookup starts at
-the lowest episode number the form holds when it is above one, so the operator sets the
-starting episode before searching when the disc is not the first of the season. A TMDB search
-result fills the form with the matched title, year, season, and episode titles but stores
-nothing; the selected result lives in memory until the operator saves it. The manual search
+of the history; a row that never got a disc reference is removed by the same sweep. A
+television disc, and a movie the lookup does not confirm, stay in review, where the operator
+can search TMDB or say what it holds: a movie with one main feature, or a series with a season
+and one episode per title, prefilled from the title lengths and segment maps. For a
+television disc the lookup starts at the lowest episode number the operator typed into the
+form, including one, so the operator sets the starting episode before searching when the
+disc is not the first of the season. A TMDB search result fills the form with the matched
+title, year, season, and episode titles but stores nothing; episode numbers the operator typed
+are kept, and only their episode titles are replaced. The selected result lives in memory
+until the operator saves it. The manual search
 and the lookup of a selected result ask TMDB for the interface language, so the names the
 operator picks and the library paths built from them are in the language the interface is in.
 Applying the mapping stores the roles, the episode numbers, the optional episode titles, and a

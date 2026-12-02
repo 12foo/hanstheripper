@@ -25,6 +25,14 @@ type tmdbSearchResultData struct {
 	Score  float64 `json:"score,omitempty"`
 }
 
+// tmdbEpisodeData is one episode of the season a television lookup resolved.
+// The review form uses it to name the episode numbers the operator typed,
+// which the plan may have numbered differently.
+type tmdbEpisodeData struct {
+	Number int    `json:"number"`
+	Title  string `json:"title"`
+}
+
 // tmdbLookupRequest selects one TMDB result for a disc. It is a suggestion
 // request, not a save: the answer is a decision the operator can edit and then
 // store through the mapping endpoint.
@@ -235,12 +243,13 @@ func (s *server) lookupDiscTMDB(w http.ResponseWriter, r *http.Request) {
 	cfg := s.currentConfig()
 
 	var (
-		plan   mapping.Plan
-		title  string
-		year   int
-		season int
-		err    error
-		match  tmdbLookupMatch
+		plan           mapping.Plan
+		title          string
+		year           int
+		season         int
+		seasonEpisodes []tmdbEpisodeData
+		err            error
+		match          tmdbLookupMatch
 	)
 
 	switch kind {
@@ -277,6 +286,9 @@ func (s *server) lookupDiscTMDB(w http.ResponseWriter, r *http.Request) {
 			writeTMDBError(w, "the TMDB season lookup failed", err)
 			return
 		}
+		for _, episode := range episodes.Episodes {
+			seasonEpisodes = append(seasonEpisodes, tmdbEpisodeData{Number: episode.Number, Title: episode.Title})
+		}
 		assigned, assignedErr := db.AssignedEpisodes(ctx, show.TMDBID, season, disc.ID)
 		if assignedErr != nil {
 			writeError(w, http.StatusInternalServerError, assignedErr.Error())
@@ -310,11 +322,15 @@ func (s *server) lookupDiscTMDB(w http.ResponseWriter, r *http.Request) {
 
 	s.rememberLookup(disc.ID, match)
 
-	writeJSON(w, http.StatusOK, map[string]any{
+	response := map[string]any{
 		"decision":  decisionFromPlan(kind, title, year, season, plan),
 		"notes":     plan.Notes,
 		"confirmed": plan.Reason == domain.ReasonNone,
-	})
+	}
+	if kind == domain.KindTV {
+		response["episodes"] = seasonEpisodes
+	}
+	writeJSON(w, http.StatusOK, response)
 }
 
 // metadataClient returns the TMDB client of the running pipeline, or nil when

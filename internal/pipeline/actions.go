@@ -121,8 +121,8 @@ func (a *App) DeleteDisc(ctx context.Context, discID string) error {
 
 	if err := removeStagingDir(a.Config().StagingDir, discID); err != nil {
 		// The record is gone, so this is a cleanup problem, not a failed
-		// delete. It stays visible in the log and the next start does not
-		// know about it, because the row that named the directory is gone.
+		// delete. It stays visible in the log, and the startup sweep removes
+		// the directory the next time the server starts.
 		a.log.Error("could not remove the staging directory of a deleted disc",
 			"disc", discID, "error", err)
 	} else {

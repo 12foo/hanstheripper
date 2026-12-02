@@ -39,7 +39,7 @@ func (w *analyzer) Run(ctx context.Context) error {
 	for {
 		wake := w.app.wakeChan()
 		if !w.app.beginWork() {
-			if !w.app.wait(ctx, wake) {
+			if !w.app.waitFor(ctx, nil, wake) {
 				return nil
 			}
 			continue
@@ -48,7 +48,7 @@ func (w *analyzer) Run(ctx context.Context) error {
 		requested := w.app.takeScanRequest()
 		if !requested {
 			w.app.endWork()
-			if !w.app.wait(ctx, wake) {
+			if !w.app.waitFor(ctx, nil, wake) {
 				return nil
 			}
 			continue

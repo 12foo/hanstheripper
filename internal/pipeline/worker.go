@@ -8,6 +8,10 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"time"
+
+	"hanstheripper/internal/domain"
+	"hanstheripper/internal/event"
 )
 
 // Worker is one independent loop. A worker claims work from the database,
@@ -21,12 +25,34 @@ type Worker interface {
 	Run(ctx context.Context) error
 }
 
-// idle blocks until ctx ends. Stub workers use it while their claim loop is
-// not implemented, so that the server can start and the shape of the
-// application can be exercised.
-func idle(ctx context.Context) error {
-	<-ctx.Done()
-	return nil
+// progressReporter throttles progress events to one per second, as the design
+// requires. Progress is a hint; the title row is the truth.
+func progressReporter(bus event.Bus, stage domain.Stage, discID string, titleID int64) func(domain.Progress) {
+	var last time.Time
+	return func(progress domain.Progress) {
+		at := time.Now()
+		if !last.IsZero() && at.Sub(last) < time.Second {
+			return
+		}
+		last = at
+		bus.Publish(event.Event{
+			Type:     event.Progress,
+			DiscID:   discID,
+			TitleID:  titleID,
+			Stage:    stage,
+			Progress: &progress,
+			At:       at,
+		})
+	}
+}
+
+// absDiff returns the distance between two durations, so that a comparison
+// does not care which of them is the longer one.
+func absDiff(a, b time.Duration) time.Duration {
+	if a > b {
+		return a - b
+	}
+	return b - a
 }
 
 // encodedPath is where the encode stage writes the file of one title, and

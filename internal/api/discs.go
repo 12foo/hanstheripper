@@ -173,7 +173,7 @@ func formatTime(value time.Time) string {
 
 func (s *server) requireStore(w http.ResponseWriter) (*store.DB, bool) {
 	if s.opts.Store == nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "no database is configured"})
+		writeError(w, http.StatusInternalServerError, "no database is configured")
 		return nil, false
 	}
 	return s.opts.Store, true
@@ -190,7 +190,7 @@ func (s *server) listDiscs(w http.ResponseWriter, r *http.Request) {
 	state := domain.DiscState(r.URL.Query().Get("state"))
 	discs, err := db.ListDiscs(r.Context(), state)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 
@@ -198,7 +198,7 @@ func (s *server) listDiscs(w http.ResponseWriter, r *http.Request) {
 	for _, disc := range discs {
 		titles, err := db.Titles(r.Context(), disc.ID)
 		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
 		result = append(result, s.discPayload(disc, titles))
@@ -217,16 +217,16 @@ func (s *server) getDisc(w http.ResponseWriter, r *http.Request) {
 	disc, err := db.Disc(r.Context(), id)
 	if err != nil {
 		if store.IsNotFound(err) {
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": "unknown disc"})
+			writeError(w, http.StatusNotFound, "unknown disc")
 			return
 		}
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 
 	titles, err := db.Titles(r.Context(), id)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, s.discPayload(*disc, titles))
@@ -242,20 +242,20 @@ func (s *server) getDiscLog(w http.ResponseWriter, r *http.Request) {
 	disc, err := db.Disc(r.Context(), r.PathValue("id"))
 	if err != nil {
 		if store.IsNotFound(err) {
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": "unknown disc"})
+			writeError(w, http.StatusNotFound, "unknown disc")
 			return
 		}
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	if disc.AnalyzeLogPath == "" {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "no analysis log for this disc"})
+		writeError(w, http.StatusNotFound, "no analysis log for this disc")
 		return
 	}
 
 	content, err := os.ReadFile(disc.AnalyzeLogPath)
 	if err != nil {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusNotFound, err.Error())
 		return
 	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
@@ -268,7 +268,7 @@ func (s *server) getDiscLog(w http.ResponseWriter, r *http.Request) {
 // the title list, and the interface follows it over the event stream.
 func (s *server) scanDisc(w http.ResponseWriter, r *http.Request) {
 	if s.opts.App == nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "no pipeline is running"})
+		writeError(w, http.StatusInternalServerError, "no pipeline is running")
 		return
 	}
 	s.opts.App.RequestScan()
@@ -281,7 +281,7 @@ func (s *server) scanDisc(w http.ResponseWriter, r *http.Request) {
 // getDrive reports whether a disc is present and where the scan stands.
 func (s *server) getDrive(w http.ResponseWriter, r *http.Request) {
 	if s.opts.App == nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "no pipeline is running"})
+		writeError(w, http.StatusInternalServerError, "no pipeline is running")
 		return
 	}
 
@@ -294,7 +294,7 @@ func (s *server) getDrive(w http.ResponseWriter, r *http.Request) {
 	}
 
 	result.Device = drv.Device()
-	ctx, cancel := timeoutContext(r, 10*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 
 	present, err := drv.Present(ctx)
@@ -309,13 +309,13 @@ func (s *server) getDrive(w http.ResponseWriter, r *http.Request) {
 // re-reads the affected state after each one.
 func (s *server) streamEvents(w http.ResponseWriter, r *http.Request) {
 	if s.opts.App == nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "no pipeline is running"})
+		writeError(w, http.StatusInternalServerError, "no pipeline is running")
 		return
 	}
 
 	flusher, ok := w.(http.Flusher)
 	if !ok {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "streaming is not supported"})
+		writeError(w, http.StatusInternalServerError, "streaming is not supported")
 		return
 	}
 
@@ -382,9 +382,4 @@ func eventPayload(event event.Event) map[string]any {
 		}
 	}
 	return payload
-}
-
-// timeoutContext bounds a request handler's call to an external helper.
-func timeoutContext(r *http.Request, limit time.Duration) (ctx context.Context, cancel context.CancelFunc) {
-	return context.WithTimeout(r.Context(), limit)
 }

@@ -353,10 +353,7 @@ func TestStreamSelection(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			kept, reason, err := StreamSelection(test.tracks, cfg)
-			if err != nil {
-				t.Fatalf("StreamSelection: %v", err)
-			}
+			kept, reason := StreamSelection(test.tracks, cfg)
 			if reason != test.wantReason {
 				t.Errorf("reason = %q, want %q", reason, test.wantReason)
 			}

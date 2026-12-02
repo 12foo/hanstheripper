@@ -35,15 +35,15 @@ func TestCPUPercentIsTheDeltaOfTwoReadings(t *testing.T) {
 	// A second of CPU time passed, of which a tenth was not idle.
 	writeFile(t, path, statLine(200, 0, 100, 1700, 0, 0, 0, 0, 0, 0))
 
-	percent, err := reader.cpuPercent()
+	percent, hasLoad, err := reader.cpuPercent()
 	if err != nil {
 		t.Fatalf("cpuPercent: %v", err)
 	}
-	if percent == nil {
+	if !hasLoad {
 		t.Fatal("cpuPercent reported no value for the second reading")
 	}
-	if math.Abs(*percent-10) > 1e-9 {
-		t.Errorf("cpuPercent = %v, want 10", *percent)
+	if math.Abs(percent-10) > 1e-9 {
+		t.Errorf("cpuPercent = %v, want 10", percent)
 	}
 }
 
@@ -53,12 +53,12 @@ func TestCPUPercentIsUnknownWithoutAPreviousReading(t *testing.T) {
 
 	writeFile(t, path, statLine(100, 0, 100, 800, 0, 0, 0, 0, 0, 0))
 
-	percent, err := reader.cpuPercent()
+	percent, hasLoad, err := reader.cpuPercent()
 	if err != nil {
 		t.Fatalf("cpuPercent: %v", err)
 	}
-	if percent != nil {
-		t.Errorf("cpuPercent = %v for the first reading, want no value", *percent)
+	if hasLoad {
+		t.Errorf("cpuPercent = %v for the first reading, want no value", percent)
 	}
 }
 

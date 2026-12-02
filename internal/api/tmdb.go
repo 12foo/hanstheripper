@@ -93,15 +93,13 @@ func (s *server) forgetLookup(discID string) {
 func (s *server) searchTMDB(w http.ResponseWriter, r *http.Request) {
 	client := s.metadataClient()
 	if client == nil || s.currentConfig().TMDBAPIKey == "" {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{
-			"error": "no TMDB API key is configured; set tmdb_api_key in the configuration",
-		})
+		writeError(w, http.StatusServiceUnavailable, "no TMDB API key is configured; set tmdb_api_key in the configuration")
 		return
 	}
 
 	query := strings.TrimSpace(r.URL.Query().Get("query"))
 	if query == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "query must not be empty"})
+		writeError(w, http.StatusBadRequest, "query must not be empty")
 		return
 	}
 
@@ -109,13 +107,13 @@ func (s *server) searchTMDB(w http.ResponseWriter, r *http.Request) {
 	switch kind {
 	case "", domain.KindMovie, domain.KindTV:
 	default:
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "kind must be movie or tv"})
+		writeError(w, http.StatusBadRequest, "kind must be movie or tv")
 		return
 	}
 
 	language, languageErr := s.requestLanguage(r.URL.Query().Get("language"))
 	if languageErr != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": languageErr.Error()})
+		writeError(w, http.StatusBadRequest, languageErr.Error())
 		return
 	}
 
@@ -123,13 +121,13 @@ func (s *server) searchTMDB(w http.ResponseWriter, r *http.Request) {
 	if value := r.URL.Query().Get("year"); value != "" {
 		parsed, err := strconv.Atoi(value)
 		if err != nil || parsed < 0 {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "year must be a positive number"})
+			writeError(w, http.StatusBadRequest, "year must be a positive number")
 			return
 		}
 		year = parsed
 	}
 
-	ctx, cancel := timeoutContext(r, s.currentConfig().InfoTimeout)
+	ctx, cancel := context.WithTimeout(r.Context(), s.currentConfig().InfoTimeout)
 	defer cancel()
 
 	var results []tmdbSearchResultData
@@ -179,9 +177,7 @@ func (s *server) lookupDiscTMDB(w http.ResponseWriter, r *http.Request) {
 	}
 	client := s.metadataClient()
 	if client == nil || s.currentConfig().TMDBAPIKey == "" {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{
-			"error": "no TMDB API key is configured; set tmdb_api_key in the configuration",
-		})
+		writeError(w, http.StatusServiceUnavailable, "no TMDB API key is configured; set tmdb_api_key in the configuration")
 		return
 	}
 
@@ -203,37 +199,37 @@ func (s *server) lookupDiscTMDB(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if body.TMDBID <= 0 {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "tmdb_id must be a positive number"})
+		writeError(w, http.StatusBadRequest, "tmdb_id must be a positive number")
 		return
 	}
 
 	kind := domain.Kind(strings.ToLower(strings.TrimSpace(body.Kind)))
 	if kind != domain.KindMovie && kind != domain.KindTV {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "kind must be movie or tv"})
+		writeError(w, http.StatusBadRequest, "kind must be movie or tv")
 		return
 	}
 	if body.Season < 0 {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "season must not be negative"})
+		writeError(w, http.StatusBadRequest, "season must not be negative")
 		return
 	}
 	if body.StartEpisode < 0 {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "start_episode must not be negative"})
+		writeError(w, http.StatusBadRequest, "start_episode must not be negative")
 		return
 	}
 
 	language, languageErr := s.requestLanguage(body.Language)
 	if languageErr != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": languageErr.Error()})
+		writeError(w, http.StatusBadRequest, languageErr.Error())
 		return
 	}
 
-	ctx, cancel := timeoutContext(r, s.currentConfig().InfoTimeout)
+	ctx, cancel := context.WithTimeout(r.Context(), s.currentConfig().InfoTimeout)
 	defer cancel()
 
 	info := discInfoFrom(*disc, titles)
 	angle, angleErr := checkAngle(body.Angle, info.Titles)
 	if angleErr != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": angleErr.Error()})
+		writeError(w, http.StatusBadRequest, angleErr.Error())
 		return
 	}
 	cfg := s.currentConfig()
@@ -283,7 +279,7 @@ func (s *server) lookupDiscTMDB(w http.ResponseWriter, r *http.Request) {
 		}
 		assigned, assignedErr := db.AssignedEpisodes(ctx, show.TMDBID, season, disc.ID)
 		if assignedErr != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": assignedErr.Error()})
+			writeError(w, http.StatusInternalServerError, assignedErr.Error())
 			return
 		}
 		plan, err = mapping.TV(info, show, episodes, cfg, angle, assigned, body.StartEpisode)

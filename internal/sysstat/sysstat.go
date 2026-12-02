@@ -102,11 +102,13 @@ func New(opts Options) *Reader {
 func (r *Reader) Sample(stagingDir string) (Snapshot, error) {
 	var snapshot Snapshot
 
-	percent, err := r.cpuPercent()
+	percent, hasLoad, err := r.cpuPercent()
 	if err != nil {
 		return Snapshot{}, err
 	}
-	snapshot.CPUPercent = percent
+	if hasLoad {
+		snapshot.CPUPercent = &percent
+	}
 
 	memory, err := readMemory(r.opts.ProcMeminfo)
 	if err != nil {
@@ -146,30 +148,30 @@ type cpuTimes struct {
 }
 
 // cpuPercent reports the utilization of the interval since the previous
-// reading. A counter that went backwards, which a file rewrite in a test can
-// cause, is treated as no usable interval.
-func (r *Reader) cpuPercent() (*float64, error) {
+// reading, and whether there was an interval it can use. A counter that went
+// backwards, which a file rewrite in a test can cause, is treated as no usable
+// interval.
+func (r *Reader) cpuPercent() (percent float64, hasLoad bool, err error) {
 	current, err := readCPUTimes(r.opts.ProcStat)
 	if err != nil {
-		return nil, err
+		return 0, false, err
 	}
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	var percent *float64
 	if r.hasPrev && current.total > r.prev.total && current.busy >= r.prev.busy {
 		total := current.total - r.prev.total
 		busy := current.busy - r.prev.busy
 		if busy <= total {
-			value := float64(busy) / float64(total) * 100
-			percent = &value
+			percent = float64(busy) / float64(total) * 100
+			hasLoad = true
 		}
 	}
 
 	r.prev = current
 	r.hasPrev = true
-	return percent, nil
+	return percent, hasLoad, nil
 }
 
 // readCPUTimes reads the "cpu" line of /proc/stat, which sums every core.

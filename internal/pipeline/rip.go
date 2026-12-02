@@ -489,10 +489,7 @@ func (w *ripper) streamProblem(title domain.Title, ripAll bool) domain.NeedsReas
 		return domain.ReasonStreamSelection
 	}
 
-	_, reason, err := mapping.StreamSelection(title.Info.Tracks, w.app.Config())
-	if err != nil {
-		return domain.ReasonNone
-	}
+	_, reason := mapping.StreamSelection(title.Info.Tracks, w.app.Config())
 	return reason
 }
 
@@ -523,22 +520,7 @@ func (w *ripper) failTitle(ctx context.Context, title domain.Title, logPath stri
 // progressReporter throttles progress events to one per second, as the design
 // requires. Progress is a hint; the title row is the truth.
 func (w *ripper) progressReporter(discID string, titleID int64) func(domain.Progress) {
-	var last time.Time
-	return func(progress domain.Progress) {
-		now := time.Now()
-		if !last.IsZero() && now.Sub(last) < time.Second {
-			return
-		}
-		last = now
-		w.app.deps.Bus.Publish(event.Event{
-			Type:     event.Progress,
-			DiscID:   discID,
-			TitleID:  titleID,
-			Stage:    domain.StageRip,
-			Progress: &progress,
-			At:       now,
-		})
-	}
+	return progressReporter(w.app.Bus(), domain.StageRip, discID, titleID)
 }
 
 func (w *ripper) publishTitle(discID string, titleID int64) {
@@ -585,10 +567,7 @@ func verifyRip(title domain.Title, media domain.Media) error {
 		return fmt.Errorf("the ripped file of %s reports no duration", title.SourceFileName)
 	}
 
-	difference := media.Duration - title.Duration
-	if difference < 0 {
-		difference = -difference
-	}
+	difference := absDiff(media.Duration, title.Duration)
 	tolerance := time.Duration(float64(title.Duration) * 0.01)
 	if difference > tolerance {
 		return fmt.Errorf("the rip of %s lasts %s, MakeMKV reported %s",

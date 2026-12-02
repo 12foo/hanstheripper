@@ -12,13 +12,13 @@ import (
 // retryTitle resets one failed title so its stage runs again.
 func (s *server) retryTitle(w http.ResponseWriter, r *http.Request) {
 	if s.opts.App == nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "no pipeline is running"})
+		writeError(w, http.StatusInternalServerError, "no pipeline is running")
 		return
 	}
 
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil || id <= 0 {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid title id"})
+		writeError(w, http.StatusBadRequest, "invalid title id")
 		return
 	}
 
@@ -32,7 +32,7 @@ func (s *server) retryTitle(w http.ResponseWriter, r *http.Request) {
 // retryDisc retries every failed title of one disc.
 func (s *server) retryDisc(w http.ResponseWriter, r *http.Request) {
 	if s.opts.App == nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "no pipeline is running"})
+		writeError(w, http.StatusInternalServerError, "no pipeline is running")
 		return
 	}
 
@@ -49,7 +49,7 @@ func (s *server) retryDisc(w http.ResponseWriter, r *http.Request) {
 // are not touched.
 func (s *server) resetDisc(w http.ResponseWriter, r *http.Request) {
 	if s.opts.App == nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "no pipeline is running"})
+		writeError(w, http.StatusInternalServerError, "no pipeline is running")
 		return
 	}
 
@@ -67,7 +67,7 @@ func (s *server) resetDisc(w http.ResponseWriter, r *http.Request) {
 // files in the library are not touched.
 func (s *server) deleteDisc(w http.ResponseWriter, r *http.Request) {
 	if s.opts.App == nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "no pipeline is running"})
+		writeError(w, http.StatusInternalServerError, "no pipeline is running")
 		return
 	}
 
@@ -84,11 +84,11 @@ func (s *server) deleteDisc(w http.ResponseWriter, r *http.Request) {
 func writeActionError(w http.ResponseWriter, err error, notFound string) {
 	switch {
 	case store.IsNotFound(err):
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": notFound})
+		writeError(w, http.StatusNotFound, notFound)
 	case errors.Is(err, pipeline.ErrNotRetryable), errors.Is(err, store.ErrDiscBusy),
 		errors.Is(err, pipeline.ErrNotResettable):
-		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusConflict, err.Error())
 	default:
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusInternalServerError, err.Error())
 	}
 }

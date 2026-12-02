@@ -117,7 +117,7 @@ func (s *server) getDiscMapping(w http.ResponseWriter, r *http.Request) {
 	cfg := s.currentConfig()
 	angle, err := checkAngle(queryAngle(r), info.Titles)
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	suggestions := suggestionData{
@@ -300,7 +300,7 @@ func (s *server) putDiscMapping(w http.ResponseWriter, r *http.Request) {
 				"problems": []string{err.Error()},
 			})
 		case store.IsNotFound(err):
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": "unknown disc"})
+			writeError(w, http.StatusNotFound, "unknown disc")
 		default:
 			writeJSON(w, http.StatusInternalServerError, map[string]any{
 				"error":    "could not save the mapping",
@@ -332,16 +332,16 @@ func (s *server) loadDisc(w http.ResponseWriter, r *http.Request, db *store.DB, 
 	disc, err := db.Disc(r.Context(), id)
 	if err != nil {
 		if store.IsNotFound(err) {
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": "unknown disc"})
+			writeError(w, http.StatusNotFound, "unknown disc")
 			return nil, nil, false
 		}
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusInternalServerError, err.Error())
 		return nil, nil, false
 	}
 
 	titles, err := db.Titles(r.Context(), id)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusInternalServerError, err.Error())
 		return nil, nil, false
 	}
 	return disc, titles, true
@@ -472,9 +472,5 @@ func keptStreams(title domain.Title, cfg config.Config) ([]bool, domain.NeedsRea
 	if title.Info == nil {
 		return nil, domain.ReasonNone
 	}
-	kept, reason, err := mapping.StreamSelection(title.Info.Tracks, cfg)
-	if err != nil {
-		return nil, domain.ReasonNone
-	}
-	return kept, reason
+	return mapping.StreamSelection(title.Info.Tracks, cfg)
 }

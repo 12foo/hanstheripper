@@ -81,6 +81,9 @@ type App struct {
 	drivers   Drivers
 	busy      int
 	reloading bool
+	// wakeMu guards the wake channel alone. Wake is called after every state
+	// change, so it must not wait for a driver swap that the same lock guards.
+	wakeMu    sync.Mutex
 	wake      chan struct{}
 	workerErr chan error
 	fetchKey  func(context.Context) (string, error)
@@ -463,10 +466,10 @@ func (a *App) clearCurrentDisc() {
 // woken ends its step by waking the others when it found work, so an idle
 // worker that woke them anyway would keep the whole pipeline spinning.
 func (a *App) Wake() {
-	a.mu.Lock()
+	a.wakeMu.Lock()
 	close(a.wake)
 	a.wake = make(chan struct{})
-	a.mu.Unlock()
+	a.wakeMu.Unlock()
 }
 
 // wakeChan returns the channel that the next Wake closes. A worker takes it
@@ -474,20 +477,15 @@ func (a *App) Wake() {
 // channel the worker is about to wait on. Reading the channel after the step
 // instead would lose a wake that arrived while the worker was busy.
 func (a *App) wakeChan() <-chan struct{} {
-	a.mu.Lock()
-	defer a.mu.Unlock()
+	a.wakeMu.Lock()
+	defer a.wakeMu.Unlock()
 	return a.wake
 }
 
-// wait blocks until wake is closed or ctx ends. It reports whether the worker
-// should continue.
-func (a *App) wait(ctx context.Context, wake <-chan struct{}) bool {
-	return a.waitFor(ctx, nil, wake)
-}
-
-// waitFor is wait with an optional ticker. The ticker is the fallback for a
-// row that was changed outside this process or that a crash left behind; the
-// wake signal is the normal path and is immediate.
+// waitFor blocks until wake is closed, the ticker fires, or ctx ends, and
+// reports whether the worker should continue. A nil ticker means no fallback.
+// The ticker is for a row that was changed outside this process or that a
+// crash left behind; the wake signal is the normal path and is immediate.
 func (a *App) waitFor(ctx context.Context, tick <-chan time.Time, wake <-chan struct{}) bool {
 	select {
 	case <-ctx.Done():

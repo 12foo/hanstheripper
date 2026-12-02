@@ -103,7 +103,7 @@ func New(opts Options) http.Handler {
 	}
 
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "unknown endpoint"})
+		writeError(w, http.StatusNotFound, "unknown endpoint")
 	})
 	mux.Handle("/", staticHandler())
 
@@ -125,6 +125,13 @@ func staticHandler() http.Handler {
 		w.Header().Set("Cache-Control", "no-cache")
 		files.ServeHTTP(w, r)
 	})
+}
+
+// writeError answers with the shape every failing endpoint uses: one message
+// for the operator. Endpoints that report several problems use writeJSON with
+// an explicit "problems" list instead.
+func writeError(w http.ResponseWriter, status int, message string) {
+	writeJSON(w, status, map[string]string{"error": message})
 }
 
 func writeJSON(w http.ResponseWriter, status int, body any) {

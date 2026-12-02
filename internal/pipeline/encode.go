@@ -305,22 +305,7 @@ func (w *encoder) failTitle(ctx context.Context, title domain.Title, logPath str
 // progressReporter throttles progress events to one per second, as the design
 // requires. Progress is a hint; the title row is the truth.
 func (w *encoder) progressReporter(discID string, titleID int64) func(domain.Progress) {
-	var last time.Time
-	return func(progress domain.Progress) {
-		now := time.Now()
-		if !last.IsZero() && now.Sub(last) < time.Second {
-			return
-		}
-		last = now
-		w.app.deps.Bus.Publish(event.Event{
-			Type:     event.Progress,
-			DiscID:   discID,
-			TitleID:  titleID,
-			Stage:    domain.StageEncode,
-			Progress: &progress,
-			At:       now,
-		})
-	}
+	return progressReporter(w.app.Bus(), domain.StageEncode, discID, titleID)
 }
 
 // verifyEncode checks the encoded file against what the encode intended. The
@@ -334,10 +319,7 @@ func verifyEncode(title domain.Title, spec ffmpeg.EncodeSpec, media domain.Media
 	if media.Duration <= 0 {
 		return fmt.Errorf("the encoded file of %s reports no duration", title.SourceFileName)
 	}
-	difference := media.Duration - spec.Expected
-	if difference < 0 {
-		difference = -difference
-	}
+	difference := absDiff(media.Duration, spec.Expected)
 	if difference > time.Duration(float64(spec.Expected)*0.01) {
 		return fmt.Errorf("the encode of %s lasts %s, want %s",
 			title.SourceFileName, media.Duration, spec.Expected)

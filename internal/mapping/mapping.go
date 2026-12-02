@@ -22,7 +22,6 @@ import (
 	"hanstheripper/internal/lang"
 	"hanstheripper/internal/naming"
 	"hanstheripper/internal/selection"
-	"hanstheripper/internal/stub"
 )
 
 // Assignment is what one title of a disc becomes.
@@ -510,7 +509,7 @@ func episodeAt(episodes []domain.Episode, number int) *domain.Episode {
 // at all is the one case that cannot proceed, because every encoded file must
 // carry audio; it returns ReasonStreamSelection so the disc waits in review
 // while the operator corrects the language list.
-func StreamSelection(tracks []domain.Track, cfg config.Config) (kept []bool, reason domain.NeedsReason, err error) {
+func StreamSelection(tracks []domain.Track, cfg config.Config) (kept []bool, reason domain.NeedsReason) {
 	rule := selection.New(cfg.AudioLangs, cfg.SubtitleLangs)
 
 	kept = make([]bool, len(tracks))
@@ -523,9 +522,9 @@ func StreamSelection(tracks []domain.Track, cfg config.Config) (kept []bool, rea
 	}
 
 	if audio == 0 {
-		return kept, domain.ReasonStreamSelection, nil
+		return kept, domain.ReasonStreamSelection
 	}
-	return kept, domain.ReasonNone, nil
+	return kept, domain.ReasonNone
 }
 
 // Audio builds the audio tracks of one encode. For each kept language and
@@ -631,9 +630,9 @@ func chooseAudioTrack(sources []domain.Track, candidates []int, channels int) in
 }
 
 // Split computes the trim ranges for a play-all title that is cut into
-// episodes at chapter boundaries. It returns an error when the chapter count
-// does not match the requested episode count instead of guessing boundaries;
-// the operator adjusts them in the interface.
+// episodes at chapter boundaries. Splitting is not implemented yet: the
+// endpoints that would use it answer 501, so this reports that instead of
+// guessing boundaries.
 func Split(chapters []domain.Chapter, episodes int) ([]domain.Trim, error) {
-	return nil, fmt.Errorf("mapping: split title into %d episodes: %w", episodes, stub.ErrNotImplemented)
+	return nil, fmt.Errorf("mapping: split title into %d episodes is not implemented", episodes)
 }

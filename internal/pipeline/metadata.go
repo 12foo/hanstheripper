@@ -189,6 +189,13 @@ func movieSearches(candidate metadataCandidate) []movieSearch {
 // than the lookup is worth.
 const maxMovieDetails = 6
 
+// confirmedMovie is one movie that fits the disc, together with the plan the
+// mapping produced for it. It exists only inside tryMovie.
+type confirmedMovie struct {
+	movie domain.Movie
+	plan  mapping.Plan
+}
+
 // tryMovie searches for a movie and applies the mapping when exactly one hit
 // confirms the disc. It reports whether a mapping was written.
 //
@@ -212,10 +219,7 @@ func (w *analyzer) tryMovie(ctx context.Context, disc domain.Disc, info domain.D
 			continue
 		}
 
-		var confirmed []struct {
-			movie domain.Movie
-			plan  mapping.Plan
-		}
+		var confirmed []confirmedMovie
 		for i, hit := range hits {
 			if i >= 5 || details >= maxMovieDetails {
 				break
@@ -249,10 +253,7 @@ func (w *analyzer) tryMovie(ctx context.Context, disc domain.Disc, info domain.D
 					movie.Title, movie.Year, strings.Join(plan.Notes, "; "))
 				continue
 			}
-			confirmed = append(confirmed, struct {
-				movie domain.Movie
-				plan  mapping.Plan
-			}{movie, plan})
+			confirmed = append(confirmed, confirmedMovie{movie, plan})
 		}
 
 		switch len(confirmed) {
@@ -446,9 +447,7 @@ func (w *analyzer) applyPlan(ctx context.Context, disc domain.Disc, titles []dom
 		if assignment.Role == domain.RoleIgnore || row.Info == nil {
 			continue
 		}
-		if _, reason, err := mapping.StreamSelection(row.Info.Tracks, cfg); err != nil {
-			w.app.log.Warn("stream selection failed", "disc", disc.ID, "title", row.SourceFileName, "error", err)
-		} else if reason != domain.ReasonNone {
+		if _, reason := mapping.StreamSelection(row.Info.Tracks, cfg); reason != domain.ReasonNone {
 			stored.State = domain.DiscNeedsInfo
 			stored.Reason = reason
 			logMetadata(logFile, "metadata: %s would be ripped without audio", row.SourceFileName)
@@ -469,32 +468,27 @@ func (w *analyzer) applyPlan(ctx context.Context, disc domain.Disc, titles []dom
 	return true
 }
 
+// discLabel is one name a disc carries and where it came from, which is what
+// the analysis log names when it explains a search query.
+type discLabel struct {
+	source string
+	value  string
+}
+
 // metadataCandidates turns the names a disc carries into search queries. A
 // Blu-ray disc name is tried before the volume label, because it is authored
 // text rather than a filesystem constraint. Duplicates are removed, because
 // MakeMKV and the mount usually report the same label.
 func metadataCandidates(ident discIdentity, info domain.DiscInfo) []metadataCandidate {
-	var raws []struct {
-		source string
-		value  string
-	}
+	var raws []discLabel
 	if ident.format == domain.FormatBluRay && ident.discName != "" {
-		raws = append(raws, struct {
-			source string
-			value  string
-		}{"disc name", ident.discName})
+		raws = append(raws, discLabel{"disc name", ident.discName})
 	}
 	if info.Name != "" {
-		raws = append(raws, struct {
-			source string
-			value  string
-		}{"MakeMKV label", info.Name})
+		raws = append(raws, discLabel{"MakeMKV label", info.Name})
 	}
 	if ident.label != "" {
-		raws = append(raws, struct {
-			source string
-			value  string
-		}{"volume label", ident.label})
+		raws = append(raws, discLabel{"volume label", ident.label})
 	}
 
 	seen := make(map[string]bool, len(raws))

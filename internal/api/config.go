@@ -144,7 +144,7 @@ func (s *server) getConfig(w http.ResponseWriter, r *http.Request) {
 
 	response.Config = configToData(loaded)
 	response.Tools = toolStatusOf(loaded)
-	response.RestartRequired = configFingerprint(loaded) != configFingerprint(current)
+	response.RestartRequired = !sameConfig(loaded, current)
 	writeJSON(w, http.StatusOK, response)
 }
 
@@ -285,7 +285,7 @@ func (s *server) putConfig(w http.ResponseWriter, r *http.Request) {
 		applyCfg.DBPath = current.DBPath
 		applyCfg.Drive = current.Drive
 	}
-	changed := configFingerprint(applyCfg) != configFingerprint(current)
+	changed := !sameConfig(applyCfg, current)
 	applied := false
 
 	if changed && s.opts.App != nil {
@@ -478,13 +478,25 @@ func (d configData) toConfig() (config.Config, []string) {
 // configFingerprint is a hash of the canonical TOML representation. Two
 // configurations are the same when they produce the same file, which is the
 // comparison the operator cares about.
-func configFingerprint(c config.Config) string {
+func configFingerprint(c config.Config) (string, error) {
 	var buf bytes.Buffer
 	if err := config.Write(&buf, c); err != nil {
-		return ""
+		return "", err
 	}
 	sum := sha256.Sum256(buf.Bytes())
-	return hex.EncodeToString(sum[:])
+	return hex.EncodeToString(sum[:]), nil
+}
+
+// sameConfig reports whether two configurations produce the same file. A
+// configuration that cannot be written is reported as different rather than as
+// equal, so that a failure never reads as "nothing changed".
+func sameConfig(a, b config.Config) bool {
+	left, leftErr := configFingerprint(a)
+	right, rightErr := configFingerprint(b)
+	if leftErr != nil || rightErr != nil {
+		return false
+	}
+	return left == right
 }
 
 func splitProblems(err error) []string {

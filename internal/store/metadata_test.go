@@ -28,7 +28,7 @@ func saveShowWithSeason(t *testing.T, db *DB, tmdbID int, name string, season in
 	if err != nil {
 		t.Fatalf("SaveShow: %v", err)
 	}
-	if err := db.SaveSeason(ctx, showID, domain.Season{Number: season, Episodes: []domain.Episode{
+	if err := db.SaveSeason(ctx, showID, domain.Season{Number: season, Language: "en-US", Episodes: []domain.Episode{
 		{Number: 1, Title: "Pilot", Runtime: 45 * time.Minute},
 	}}); err != nil {
 		t.Fatalf("SaveSeason: %v", err)
@@ -45,6 +45,38 @@ func saveDiscWithShow(t *testing.T, db *DB, id string, showID int64) {
 	disc.Season = 1
 	if _, err := db.SaveScan(context.Background(), disc, testTitles()[:1]); err != nil {
 		t.Fatalf("SaveScan: %v", err)
+	}
+}
+
+// The cached episode list answers only the language it was fetched in. A
+// second request in another language misses and replaces it, because the
+// episode titles end up in the library paths.
+func TestSeasonCacheIsReplacedWhenTheLanguageDiffers(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+
+	showID := saveShowWithSeason(t, db, 100, "A Show", 1)
+
+	if _, found, err := db.Season(ctx, showID, 1, "de-DE"); err != nil || found {
+		t.Fatalf("season 1 in de-DE: found=%v err=%v, want absent", found, err)
+	}
+
+	if err := db.SaveSeason(ctx, showID, domain.Season{Number: 1, Language: "de-DE", Episodes: []domain.Episode{
+		{Number: 1, Title: "Pilot", Runtime: 45 * time.Minute},
+		{Number: 2, Title: "Zweite", Runtime: 44 * time.Minute},
+	}}); err != nil {
+		t.Fatalf("SaveSeason: %v", err)
+	}
+
+	season, found, err := db.Season(ctx, showID, 1, "de-DE")
+	if err != nil || !found {
+		t.Fatalf("season 1 in de-DE after the save: found=%v err=%v", found, err)
+	}
+	if season.Language != "de-DE" || len(season.Episodes) != 2 || season.Episodes[1].Title != "Zweite" {
+		t.Errorf("season = %+v", season)
+	}
+	if _, found, err := db.Season(ctx, showID, 1, "en-US"); err != nil || found {
+		t.Errorf("the replaced list still answers en-US: found=%v err=%v", found, err)
 	}
 }
 

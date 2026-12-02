@@ -238,9 +238,14 @@ type Show struct {
 }
 
 // Season is the episode list for one season of a show. It is stored once per
-// (show, season) and reused by every disc of that season.
+// (show, season) and reused by every disc of that season, as long as the disc
+// wants the same language: a season cached in another language is fetched
+// again and replaces the stored list.
 type Season struct {
-	Number   int
+	Number int
+	// Language is the language of the episode titles, as the TMDB tag the list
+	// was fetched with.
+	Language string
 	Episodes []Episode
 }
 

@@ -53,6 +53,8 @@
   "field.tmdbKey.hintMissing": "No key is stored. The pipeline cannot look up metadata without one.",
   "field.tmdbKey.placeholderSet": "unchanged",
   "field.tmdbKey.placeholderMissing": "required",
+  "field.metadataLanguage.label": "Metadata language",
+  "field.metadataLanguage.hint": "Language of the titles the automatic lookup stores and of the library paths built from them. The manual search in the review view uses the interface language.",
   "section.behaviour.title": "Behaviour",
   "section.behaviour.description": "How much work runs at once and what is ripped.",
   "field.minTitle.label": "Minimum title length",

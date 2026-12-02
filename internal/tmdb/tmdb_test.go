@@ -32,13 +32,16 @@ func TestSearchMovieBuildsTheQueryAndParsesHits(t *testing.T) {
 		if got := query.Get("api_key"); got != "test-key" {
 			t.Errorf("api_key = %q", got)
 		}
+		if got := query.Get("language"); got != "de-DE" {
+			t.Errorf("language = %q, want the language of the call", got)
+		}
 		fmt.Fprint(w, `{"results":[
 			{"id":603,"title":"The Matrix","release_date":"1999-03-30","popularity":42.5},
 			{"id":604,"title":"The Matrix Reloaded","release_date":"2003-05-15","popularity":20}
 		]}`)
 	})
 
-	hits, err := client.SearchMovie(context.Background(), "The Matrix", 1999)
+	hits, err := client.SearchMovie(context.Background(), "The Matrix", 1999, "de-DE")
 	if err != nil {
 		t.Fatalf("SearchMovie: %v", err)
 	}
@@ -55,10 +58,13 @@ func TestMovieParsesTheRuntime(t *testing.T) {
 		if r.URL.Path != "/movie/603" {
 			t.Errorf("path = %q", r.URL.Path)
 		}
+		if got := r.URL.Query().Get("language"); got != DefaultLanguage {
+			t.Errorf("language = %q, want the default %q", got, DefaultLanguage)
+		}
 		fmt.Fprint(w, `{"id":603,"title":"The Matrix","release_date":"1999-03-30","runtime":136}`)
 	})
 
-	movie, err := client.Movie(context.Background(), 603)
+	movie, err := client.Movie(context.Background(), 603, "")
 	if err != nil {
 		t.Fatalf("Movie: %v", err)
 	}
@@ -78,7 +84,7 @@ func TestShowParsesTheNameAndStartYear(t *testing.T) {
 		fmt.Fprint(w, `{"id":1399,"name":"Game of Thrones","first_air_date":"2011-04-17"}`)
 	})
 
-	show, err := client.Show(context.Background(), 1399)
+	show, err := client.Show(context.Background(), 1399, "en-US")
 	if err != nil {
 		t.Fatalf("Show: %v", err)
 	}
@@ -102,7 +108,7 @@ func TestSearchShowAndSeason(t *testing.T) {
 		}
 	})
 
-	hits, err := client.SearchShow(context.Background(), "Game of Thrones")
+	hits, err := client.SearchShow(context.Background(), "Game of Thrones", "en-US")
 	if err != nil {
 		t.Fatalf("SearchShow: %v", err)
 	}
@@ -110,12 +116,15 @@ func TestSearchShowAndSeason(t *testing.T) {
 		t.Fatalf("hits = %+v", hits)
 	}
 
-	season, err := client.Season(context.Background(), 1399, 1)
+	season, err := client.Season(context.Background(), 1399, 1, "de-DE")
 	if err != nil {
 		t.Fatalf("Season: %v", err)
 	}
 	if season.Number != 1 || len(season.Episodes) != 2 {
 		t.Fatalf("season = %+v", season)
+	}
+	if season.Language != "de-DE" {
+		t.Errorf("season language = %q, want the language of the call", season.Language)
 	}
 	if season.Episodes[0].Title != "Winter Is Coming" || season.Episodes[0].Runtime != 62*time.Minute {
 		t.Errorf("first episode = %+v", season.Episodes[0])
@@ -131,7 +140,7 @@ func TestErrorResponseNamesTheMessage(t *testing.T) {
 		fmt.Fprint(w, `{"status_message":"Invalid API key: You must be granted a valid key."}`)
 	})
 
-	_, err := client.SearchMovie(context.Background(), "The Matrix", 1999)
+	_, err := client.SearchMovie(context.Background(), "The Matrix", 1999, "en-US")
 	if err == nil {
 		t.Fatal("SearchMovie reported no error")
 	}
@@ -142,7 +151,7 @@ func TestErrorResponseNamesTheMessage(t *testing.T) {
 
 func TestAnEmptyKeyDoesNotReachTheNetwork(t *testing.T) {
 	client := newClient("", "http://127.0.0.1:1", nil)
-	if _, err := client.SearchMovie(context.Background(), "The Matrix", 1999); err == nil {
+	if _, err := client.SearchMovie(context.Background(), "The Matrix", 1999, "en-US"); err == nil {
 		t.Fatal("SearchMovie with no key reported no error")
 	}
 }

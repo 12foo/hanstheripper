@@ -4,7 +4,7 @@
 
 import m from './mithril.js';
 import { api } from './api.js';
-import { t } from './i18n.js';
+import { languages, t } from './i18n.js';
 import {
   Badge,
   Banner,
@@ -254,6 +254,18 @@ export function ConfigEditor() {
     );
   }
 
+  // The metadata language is offered from the interface languages, because
+  // those are the tags this build has a label for. A value from the file that
+  // is not among them keeps its place in the list and is shown as itself, so
+  // a hand-edited tag is visible instead of being silently replaced.
+  function metadataLanguageOptions(current) {
+    const options = languages.map((item) => ({ value: item.code, label: `${item.label} (${item.code})` }));
+    if (current && !options.some((option) => option.value === current)) {
+      options.push({ value: current, label: current });
+    }
+    return options;
+  }
+
   function toolsSection() {
     const config = state.data.config;
     return m(
@@ -304,6 +316,20 @@ export function ConfigEditor() {
               ? t('field.tmdbKey.placeholderSet')
               : t('field.tmdbKey.placeholderMissing'),
             oninput: (value) => update({ tmdb_api_key: value }),
+          }),
+        ),
+        m(
+          Field,
+          {
+            id: 'metadata_language',
+            label: t('field.metadataLanguage.label'),
+            hint: t('field.metadataLanguage.hint'),
+          },
+          m(Select, {
+            id: 'metadata_language',
+            value: config.metadata_language,
+            options: metadataLanguageOptions(config.metadata_language),
+            onchange: (value) => update({ metadata_language: value }),
           }),
         ),
       ]),

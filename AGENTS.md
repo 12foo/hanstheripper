@@ -86,7 +86,8 @@ its validation, and the configuration editor work. The database schema is applie
 A disc can be scanned and mapped. A scan mounts the disc read-only with udisks, computes the
 identity hash from the navigation files, runs `makemkvcon -r --minlength=0 info`, and records
 the disc and its titles. A new disc is then looked up on TMDB with the Blu-ray disc name, the
-name MakeMKV reports, and the mount label. A movie is searched with the year from the disc
+name MakeMKV reports, and the mount label, in the language `metadata_language` names. A movie
+is searched with the year from the disc
 name, then the year before it, then without a year, and is mapped automatically when exactly
 one hit confirms it: the longest title dominates the second longest and its duration matches
 the TMDB runtime within ten percent. A television disc is mapped automatically when its
@@ -103,14 +104,18 @@ angle's titles and offering a switch when the disc has more than one; it starts 
 of the stored decision, and the automatic lookup uses the first angle, which is the copy a
 player shows. A show and its season are
 stored only when a mapping is written, so a later disc of the same season reuses the episode
-list and continues the numbering. A show
+list and continues the numbering; the stored list answers only the language it was fetched
+in, so a disc that wants another language fetches the season again and replaces it. A show
 and its seasons are removed when the last disc that refers to them is deleted or falls out
 of the history; a row that never got a disc reference is removed by the same sweep. A disc the
 lookup does not confirm stays in review, where the operator can search TMDB or say what it
 holds: a movie with one main feature, or a series with a season and one episode per title,
 prefilled from the title lengths and segment maps. A TMDB search result fills the form with the
 matched title, year, season, and episode titles but stores nothing; the selected result lives
-in memory until the operator saves it. Applying the mapping stores the roles, the episode
+in memory until the operator saves it. The manual search and the lookup of a selected result
+ask TMDB for the interface language, so the names the operator picks and the library paths
+built from them are in the language the interface is in. Applying the mapping stores the
+roles, the episode
 numbers, the optional episode titles, and a library path for every produced title, and moves
 the disc to `ready`; for a television disc the save also stores the show and season.
 

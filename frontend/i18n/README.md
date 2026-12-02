@@ -1,9 +1,10 @@
 # Interface translations
 
-One file per language, named after its language code: `en.json`, `de.json`, and so on. Each
-file is a flat JSON object mapping a key to a string. The keys are namespaced with dots and
-follow the place where the text appears: `nav.config`, `section.storage.title`,
-`field.dbPath.hint`.
+One file per language, named after its language tag: `en-US.json`, `de-DE.json`, and so on.
+The tag is the same value the `metadata_language` setting holds and the same one TMDB
+expects. Each file is a flat JSON object mapping a key to a string. The keys are namespaced
+with dots and follow the place where the text appears: `nav.config`,
+`section.storage.title`, `field.dbPath.hint`.
 
 A `{name}` placeholder is replaced with the value passed when the text is looked up:
 
@@ -30,7 +31,11 @@ the same values for every language or none.
 
 ## Adding a language
 
-Add `xx.json` next to the existing files and add `{ code: 'xx', label: '…' }` to the
+Add `xx-YY.json` next to the existing files and add `{ code: 'xx-YY', label: '…' }` to the
 `languages` list in `frontend/js/i18n.js`. The label is written in that language, so that a
 reader can find their own entry in the switch. The file is picked up by the `go:embed`
 directive in `frontend/embed.go` without further changes.
+
+A browser preference that names the same base language is folded onto the new entry, so a
+reader whose browser asks for `xx-ZZ` still gets `xx-YY`. A language with no catalogue at all
+is not approximated: such a browser gets English.

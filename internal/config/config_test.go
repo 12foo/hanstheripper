@@ -82,6 +82,7 @@ func TestLoadRoundTrip(t *testing.T) {
 	want.MinTitleSeconds = 900
 	want.AudioLangs = []string{"eng", "ger", "fre"}
 	want.SubtitleLangs = []string{"eng"}
+	want.MetadataLanguage = "de-DE"
 	want.RipTimeout = 90 * time.Minute
 	want.Encode.Video = Video{Format: "avc-quality-1080p"}
 	want.Encode.CustomArgs = []string{"-c:v", "libx265", "-tune", "film"}
@@ -125,6 +126,19 @@ subtitle_langs = ["DEU", "eng", "eng"]
 	}
 }
 
+func TestLoadNormalizesMetadataLanguage(t *testing.T) {
+	path := writeFile(t, `
+metadata_language = " DE-de "
+`)
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if got := cfg.MetadataLanguage; got != "de-DE" {
+		t.Errorf("metadata_language = %q, want de-DE", got)
+	}
+}
+
 func TestLoadRejectsUnknownKey(t *testing.T) {
 	path := writeFile(t, `
 tmdb_api_key = "key"
@@ -143,6 +157,7 @@ func TestLoadReportsEveryProblem(t *testing.T) {
 	path := writeFile(t, `
 db_path      = ""
 tmdb_api_key = ""
+metadata_language = "german"
 makemkv_key = "key\nother"
 encode_workers = 0
 min_title_seconds = 0
@@ -176,6 +191,7 @@ default  = true
 	for _, want := range []string{
 		"db_path must not be empty",
 		"makemkv_key must not contain a line break",
+		"metadata_language: \"german\" is not a language tag",
 		"encode_workers must be at least 1",
 		"min_title_seconds",
 		"probe_timeout",
@@ -302,6 +318,25 @@ func TestValidateRejectsEmptyAudioTargets(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "audio_targets must contain at least one target") {
 		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestValidateRejectsMetadataLanguageThatIsNotATag(t *testing.T) {
+	cfg := Default()
+	cfg.TMDBAPIKey = "key"
+	cfg.MetadataLanguage = "german"
+	err := cfg.Validate()
+	if err == nil {
+		t.Fatal("Validate accepted a metadata language that is not a tag")
+	}
+	if !strings.Contains(err.Error(), "is not a language tag") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestDefaultMetadataLanguage(t *testing.T) {
+	if got := Default().MetadataLanguage; got != "en-US" {
+		t.Fatalf("default metadata_language = %q, want en-US", got)
 	}
 }
 

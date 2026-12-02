@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"hanstheripper/internal/config"
 	"hanstheripper/internal/domain"
 	"hanstheripper/internal/mapping"
 	"hanstheripper/internal/store"
@@ -34,6 +35,9 @@ type tmdbLookupRequest struct {
 	// Angle selects which angle of a multi-angle disc to map. Zero means the
 	// first one, which is the angle a player shows.
 	Angle int `json:"angle"`
+	// Language is the language the interface is in. An empty value asks for the
+	// language the configuration sets for automatic lookups.
+	Language string `json:"language"`
 }
 
 // tmdbLookupMatch is the selected metadata that may be stored with the next
@@ -104,6 +108,12 @@ func (s *server) searchTMDB(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	language, languageErr := s.requestLanguage(r.URL.Query().Get("language"))
+	if languageErr != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": languageErr.Error()})
+		return
+	}
+
 	year := 0
 	if value := r.URL.Query().Get("year"); value != "" {
 		parsed, err := strconv.Atoi(value)
@@ -119,7 +129,7 @@ func (s *server) searchTMDB(w http.ResponseWriter, r *http.Request) {
 
 	var results []tmdbSearchResultData
 	if kind == "" || kind == domain.KindMovie {
-		hits, err := client.SearchMovie(ctx, query, year)
+		hits, err := client.SearchMovie(ctx, query, year, language)
 		if err != nil {
 			writeJSON(w, http.StatusBadGateway, map[string]any{
 				"error":    "the TMDB movie search failed",
@@ -134,7 +144,7 @@ func (s *server) searchTMDB(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if kind == "" || kind == domain.KindTV {
-		hits, err := client.SearchShow(ctx, query)
+		hits, err := client.SearchShow(ctx, query, language)
 		if err != nil {
 			writeJSON(w, http.StatusBadGateway, map[string]any{
 				"error":    "the TMDB show search failed",
@@ -202,6 +212,12 @@ func (s *server) lookupDiscTMDB(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	language, languageErr := s.requestLanguage(body.Language)
+	if languageErr != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": languageErr.Error()})
+		return
+	}
+
 	ctx, cancel := timeoutContext(r, s.currentConfig().InfoTimeout)
 	defer cancel()
 
@@ -225,7 +241,7 @@ func (s *server) lookupDiscTMDB(w http.ResponseWriter, r *http.Request) {
 	switch kind {
 	case domain.KindMovie:
 		var movie domain.Movie
-		movie, err = client.Movie(ctx, body.TMDBID)
+		movie, err = client.Movie(ctx, body.TMDBID, language)
 		if err != nil {
 			writeTMDBError(w, "the TMDB movie lookup failed", err)
 			return
@@ -239,7 +255,7 @@ func (s *server) lookupDiscTMDB(w http.ResponseWriter, r *http.Request) {
 
 	case domain.KindTV:
 		var show domain.Show
-		show, err = s.showForLookup(ctx, db, client, body.TMDBID)
+		show, err = s.showForLookup(ctx, db, client, body.TMDBID, language)
 		if err != nil {
 			writeTMDBError(w, "the TMDB show lookup failed", err)
 			return
@@ -251,7 +267,7 @@ func (s *server) lookupDiscTMDB(w http.ResponseWriter, r *http.Request) {
 			season = 1
 		}
 		var episodes domain.Season
-		episodes, err = s.seasonForLookup(ctx, db, client, show, season)
+		episodes, err = s.seasonForLookup(ctx, db, client, show, season, language)
 		if err != nil {
 			writeTMDBError(w, "the TMDB season lookup failed", err)
 			return
@@ -307,26 +323,56 @@ func (s *server) metadataClient() tmdb.Client {
 
 // showForLookup reuses a stored show when one exists and otherwise asks TMDB.
 // The stored row is only a read: the suggestion endpoint does not write.
-func (s *server) showForLookup(ctx context.Context, db *store.DB, client tmdb.Client, tmdbID int) (domain.Show, error) {
+//
+// A stored show keeps the name it was stored with, whatever language the search
+// asked for. The name is a label, and showing the one the existing discs use is
+// what makes the suggestion match the folders that are already in the library.
+func (s *server) showForLookup(ctx context.Context, db *store.DB, client tmdb.Client, tmdbID int, language string) (domain.Show, error) {
 	if show, found, err := db.ShowByTMDB(ctx, tmdbID); err != nil {
 		return domain.Show{}, err
 	} else if found {
 		return show, nil
 	}
-	return client.Show(ctx, tmdbID)
+	return client.Show(ctx, tmdbID, language)
 }
 
-// seasonForLookup reuses a cached season when one exists and otherwise asks
-// TMDB. Like showForLookup, it does not store the fetched season.
-func (s *server) seasonForLookup(ctx context.Context, db *store.DB, client tmdb.Client, show domain.Show, season int) (domain.Season, error) {
+// seasonForLookup reuses a cached season when one exists in the requested
+// language and otherwise asks TMDB. Like showForLookup, it does not store the
+// fetched season: only a saved mapping writes the season.
+func (s *server) seasonForLookup(ctx context.Context, db *store.DB, client tmdb.Client, show domain.Show, season int, language string) (domain.Season, error) {
 	if show.ID != 0 {
-		if cached, found, err := db.Season(ctx, show.ID, season); err != nil {
+		if cached, found, err := db.Season(ctx, show.ID, season, language); err != nil {
 			return domain.Season{}, err
 		} else if found {
 			return cached, nil
 		}
 	}
-	return client.Season(ctx, show.TMDBID, season)
+	return client.Season(ctx, show.TMDBID, season, language)
+}
+
+// requestLanguage is the language one request asks TMDB for. The interface
+// names its own language, because the names it stores are the names the
+// operator saw. A request that names none, which is what a script and the
+// automatic lookup do, gets the configured metadata language.
+//
+// A value that is not a language tag is a client error rather than a silent
+// fallback: a wrong language is stored in the library paths and stays there.
+// A server without a configuration answers with TMDB's own default instead of
+// refusing every lookup.
+func (s *server) requestLanguage(tag string) (string, error) {
+	tag = strings.TrimSpace(tag)
+	if tag == "" {
+		tag = strings.TrimSpace(s.currentConfig().MetadataLanguage)
+	}
+	if tag == "" {
+		return tmdb.DefaultLanguage, nil
+	}
+
+	tag = config.NormalizeLanguageTag(tag)
+	if err := config.ValidateLanguageTag(tag); err != nil {
+		return "", err
+	}
+	return tag, nil
 }
 
 // writeTMDBError reports a failed TMDB request without pretending the disc is

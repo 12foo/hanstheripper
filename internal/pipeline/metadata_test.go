@@ -27,42 +27,104 @@ type fakeMetadata struct {
 	// more than one season of a show.
 	seasons  map[int]domain.Season
 	searches *[]string
+	// languages records the language every call asked for, in call order.
+	languages *[]string
 }
 
-func (f fakeMetadata) SearchMovie(ctx context.Context, title string, year int) ([]tmdb.MovieHit, error) {
+func (f fakeMetadata) record(language string) {
+	if f.languages != nil {
+		*f.languages = append(*f.languages, language)
+	}
+}
+
+func (f fakeMetadata) SearchMovie(ctx context.Context, title string, year int, language string) ([]tmdb.MovieHit, error) {
+	f.record(language)
 	if f.searches != nil {
 		*f.searches = append(*f.searches, "movie:"+title+":"+strconv.Itoa(year))
 	}
 	return f.movieHits, nil
 }
 
-func (f fakeMetadata) Movie(ctx context.Context, id int) (domain.Movie, error) {
+func (f fakeMetadata) Movie(ctx context.Context, id int, language string) (domain.Movie, error) {
+	f.record(language)
 	if movie, ok := f.movies[id]; ok {
 		return movie, nil
 	}
 	return f.movie, nil
 }
 
-func (f fakeMetadata) SearchShow(ctx context.Context, name string) ([]tmdb.ShowHit, error) {
+func (f fakeMetadata) SearchShow(ctx context.Context, name string, language string) ([]tmdb.ShowHit, error) {
+	f.record(language)
 	if f.searches != nil {
 		*f.searches = append(*f.searches, "show:"+name)
 	}
 	return f.showHits, nil
 }
 
-func (f fakeMetadata) Show(ctx context.Context, id int) (domain.Show, error) {
+func (f fakeMetadata) Show(ctx context.Context, id int, language string) (domain.Show, error) {
+	f.record(language)
 	return domain.Show{TMDBID: id, Name: "A Show", Year: 2011}, nil
 }
 
-func (f fakeMetadata) Season(ctx context.Context, showID, season int) (domain.Season, error) {
+func (f fakeMetadata) Season(ctx context.Context, showID, season int, language string) (domain.Season, error) {
+	f.record(language)
+	result := f.season
 	if episodes, ok := f.seasons[season]; ok {
-		return episodes, nil
+		result = episodes
 	}
-	return f.season, nil
+	// The real client stamps the language it asked for, so the fixtures here do
+	// not have to repeat the configured one.
+	result.Language = language
+	return result, nil
 }
 
 func audioTracks() []domain.Track {
 	return []domain.Track{{Kind: domain.TrackAudio, Language: "eng", Channels: 2}}
+}
+
+// The automatic lookup asks for the language the configuration names, and one
+// lookup uses it for every call: the stored title and the library path built
+// from it must not mix two languages.
+func TestAnalyzerLooksUpInTheConfiguredLanguage(t *testing.T) {
+	root := writeDiscTree(t)
+	info := domain.DiscInfo{
+		Name: "The Matrix (1999)",
+		Titles: []domain.TitleInfo{
+			{Index: 0, SourceFileName: "00001.mpls", Duration: 120 * time.Minute, Tracks: audioTracks()},
+			{Index: 1, SourceFileName: "00002.mpls", Duration: 8 * time.Minute, Tracks: audioTracks()},
+		},
+	}
+	var languages []string
+	metadata := fakeMetadata{
+		movieHits: []tmdb.MovieHit{{TMDBID: 603, Title: "Die Matrix", Year: 1999}},
+		movie:     domain.Movie{TMDBID: 603, Title: "Die Matrix", Year: 1999, Runtime: 121 * time.Minute},
+		languages: &languages,
+	}
+	app, db, cfg := testScanApp(t, Drivers{MakeMKV: fakeMakeMKV{info: info}, Metadata: metadata}, &fakeDrive{root: root})
+	cfg.MetadataLanguage = "de-DE"
+	app.deps.Config.Set(cfg)
+
+	ctx := context.Background()
+	if err := newAnalyzer(app).scan(ctx); err != nil {
+		t.Fatalf("scan: %v", err)
+	}
+
+	if len(languages) == 0 {
+		t.Fatal("the lookup did not reach the client")
+	}
+	for _, language := range languages {
+		if language != "de-DE" {
+			t.Errorf("lookup language = %q, want de-DE", language)
+		}
+	}
+
+	discs, err := db.ListDiscs(ctx, "")
+	if err != nil || len(discs) != 1 {
+		t.Fatalf("ListDiscs: %d discs, %v", len(discs), err)
+	}
+	if discs[0].Title != "Die Matrix" {
+		t.Errorf("disc title = %q, want the name in the configured language", discs[0].Title)
+	}
 }
 
 func TestAnalyzerMapsAMovieFromMetadata(t *testing.T) {
@@ -162,7 +224,7 @@ func TestAnalyzerMapsASeasonFromMetadata(t *testing.T) {
 		t.Errorf("the play-all = %+v", titles[2])
 	}
 
-	season, cached, err := db.Season(ctx, disc.ShowID, 2)
+	season, cached, err := db.Season(ctx, disc.ShowID, 2, "en-US")
 	if err != nil || !cached {
 		t.Fatalf("the season was not cached: cached=%v err=%v", cached, err)
 	}
@@ -474,7 +536,7 @@ func TestAnalyzerContinuesTheSeasonOfTheLastDiscWithoutASeasonMarker(t *testing.
 		},
 	}
 	show := domain.Show{TMDBID: 100, Name: "A Show", Year: 2011}
-	season := domain.Season{Number: 2, Episodes: []domain.Episode{
+	season := domain.Season{Number: 2, Language: "en-US", Episodes: []domain.Episode{
 		{Number: 1, Title: "One", Runtime: 45 * time.Minute},
 		{Number: 2, Title: "Two", Runtime: 44 * time.Minute},
 		{Number: 3, Title: "Three", Runtime: 45 * time.Minute},

@@ -14,7 +14,7 @@
 
 import m from './mithril.js';
 import { api } from './api.js';
-import { t } from './i18n.js';
+import { language, t } from './i18n.js';
 import {
   Banner,
   Button,
@@ -343,6 +343,8 @@ function setEpisode(index, number) {
 
 // searchTMDB asks the server for movie and show candidates. The result is a
 // transient list in the editor; it is not stored and does not change the disc.
+// The interface language goes along, so the names in the list are the ones the
+// operator can read, and the ones a saved mapping will store.
 function searchTMDB() {
   const editor = state.editor;
   const query = editor.lookup.query.trim();
@@ -355,7 +357,7 @@ function searchTMDB() {
   editor.lookup.searched = false;
 
   api
-    .searchTMDB(query)
+    .searchTMDB(query, language())
     .then((result) => {
       if (!state.editor || state.editor.discId !== editor.discId) return;
       editor.lookup.results = result.results || [];
@@ -392,6 +394,7 @@ function pickTMDB(result) {
       tmdb_id: result.tmdb_id,
       season: editor.decision.season || 1,
       angle: editor.angle,
+      language: language(),
     })
     .then((response) => {
       if (!state.editor || state.editor.discId !== editor.discId) return;

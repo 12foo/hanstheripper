@@ -30,6 +30,11 @@ import (
 // server so that they can describe the response instead of reaching TMDB.
 const DefaultBaseURL = "https://api.themoviedb.org/3"
 
+// DefaultLanguage is the language a request asks for when the caller names
+// none. A configuration that carries no usable tag still has to be able to
+// look a disc up.
+const DefaultLanguage = "en-US"
+
 // MovieHit is one result of a movie search.
 type MovieHit struct {
 	TMDBID int
@@ -47,12 +52,24 @@ type ShowHit struct {
 }
 
 // Client is the part of TMDB the pipeline uses.
+//
+// Every method takes the language of the answer. It chooses the translation of
+// the fields that TMDB translates, which is the title of a movie or a show,
+// the name of an episode, and the overview. A search matches original and
+// translated titles either way, so the query is the same in every language;
+// only the names that come back differ. An empty language asks for
+// DefaultLanguage.
+//
+// A language is passed through as it arrives, and a season keeps the tag it was
+// fetched with, so callers pass the canonical form: a lower-case language and
+// an upper-case region, as config.NormalizeLanguageTag produces. Two spellings
+// of the same language would otherwise miss each other in the season cache.
 type Client interface {
-	SearchMovie(ctx context.Context, title string, year int) ([]MovieHit, error)
-	Movie(ctx context.Context, id int) (domain.Movie, error)
-	SearchShow(ctx context.Context, name string) ([]ShowHit, error)
-	Show(ctx context.Context, id int) (domain.Show, error)
-	Season(ctx context.Context, showID, season int) (domain.Season, error)
+	SearchMovie(ctx context.Context, title string, year int, language string) ([]MovieHit, error)
+	Movie(ctx context.Context, id int, language string) (domain.Movie, error)
+	SearchShow(ctx context.Context, name string, language string) ([]ShowHit, error)
+	Show(ctx context.Context, id int, language string) (domain.Show, error)
+	Season(ctx context.Context, showID, season int, language string) (domain.Season, error)
 }
 
 // New returns a Client for the given API key.
@@ -82,7 +99,7 @@ type client struct {
 
 var _ Client = (*client)(nil)
 
-func (c *client) SearchMovie(ctx context.Context, title string, year int) ([]MovieHit, error) {
+func (c *client) SearchMovie(ctx context.Context, title string, year int, language string) ([]MovieHit, error) {
 	title = strings.TrimSpace(title)
 	if title == "" {
 		return nil, errors.New("tmdb: search movie: the title is empty")
@@ -103,7 +120,7 @@ func (c *client) SearchMovie(ctx context.Context, title string, year int) ([]Mov
 			Popularity  float64 `json:"popularity"`
 		} `json:"results"`
 	}
-	if err := c.get(ctx, "/search/movie", query, &response); err != nil {
+	if err := c.get(ctx, "/search/movie", query, language, &response); err != nil {
 		return nil, fmt.Errorf("tmdb: search movie %q: %w", title, err)
 	}
 
@@ -122,7 +139,7 @@ func (c *client) SearchMovie(ctx context.Context, title string, year int) ([]Mov
 	return hits, nil
 }
 
-func (c *client) Movie(ctx context.Context, id int) (domain.Movie, error) {
+func (c *client) Movie(ctx context.Context, id int, language string) (domain.Movie, error) {
 	if id <= 0 {
 		return domain.Movie{}, fmt.Errorf("tmdb: movie id %d is not valid", id)
 	}
@@ -133,7 +150,7 @@ func (c *client) Movie(ctx context.Context, id int) (domain.Movie, error) {
 		ReleaseDate string `json:"release_date"`
 		Runtime     int    `json:"runtime"`
 	}
-	if err := c.get(ctx, "/movie/"+strconv.Itoa(id), nil, &response); err != nil {
+	if err := c.get(ctx, "/movie/"+strconv.Itoa(id), nil, language, &response); err != nil {
 		return domain.Movie{}, fmt.Errorf("tmdb: movie %d: %w", id, err)
 	}
 
@@ -145,7 +162,7 @@ func (c *client) Movie(ctx context.Context, id int) (domain.Movie, error) {
 	}, nil
 }
 
-func (c *client) SearchShow(ctx context.Context, name string) ([]ShowHit, error) {
+func (c *client) SearchShow(ctx context.Context, name string, language string) ([]ShowHit, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return nil, errors.New("tmdb: search show: the name is empty")
@@ -163,7 +180,7 @@ func (c *client) SearchShow(ctx context.Context, name string) ([]ShowHit, error)
 			Popularity   float64 `json:"popularity"`
 		} `json:"results"`
 	}
-	if err := c.get(ctx, "/search/tv", query, &response); err != nil {
+	if err := c.get(ctx, "/search/tv", query, language, &response); err != nil {
 		return nil, fmt.Errorf("tmdb: search show %q: %w", name, err)
 	}
 
@@ -182,7 +199,7 @@ func (c *client) SearchShow(ctx context.Context, name string) ([]ShowHit, error)
 	return hits, nil
 }
 
-func (c *client) Show(ctx context.Context, id int) (domain.Show, error) {
+func (c *client) Show(ctx context.Context, id int, language string) (domain.Show, error) {
 	if id <= 0 {
 		return domain.Show{}, fmt.Errorf("tmdb: show id %d is not valid", id)
 	}
@@ -192,7 +209,7 @@ func (c *client) Show(ctx context.Context, id int) (domain.Show, error) {
 		Name         string `json:"name"`
 		FirstAirDate string `json:"first_air_date"`
 	}
-	if err := c.get(ctx, "/tv/"+strconv.Itoa(id), nil, &response); err != nil {
+	if err := c.get(ctx, "/tv/"+strconv.Itoa(id), nil, language, &response); err != nil {
 		return domain.Show{}, fmt.Errorf("tmdb: show %d: %w", id, err)
 	}
 
@@ -203,7 +220,7 @@ func (c *client) Show(ctx context.Context, id int) (domain.Show, error) {
 	}, nil
 }
 
-func (c *client) Season(ctx context.Context, showID, season int) (domain.Season, error) {
+func (c *client) Season(ctx context.Context, showID, season int, language string) (domain.Season, error) {
 	if showID <= 0 {
 		return domain.Season{}, fmt.Errorf("tmdb: show id %d is not valid", showID)
 	}
@@ -220,7 +237,7 @@ func (c *client) Season(ctx context.Context, showID, season int) (domain.Season,
 		} `json:"episodes"`
 	}
 	path := "/tv/" + strconv.Itoa(showID) + "/season/" + strconv.Itoa(season)
-	if err := c.get(ctx, path, nil, &response); err != nil {
+	if err := c.get(ctx, path, nil, language, &response); err != nil {
 		return domain.Season{}, fmt.Errorf("tmdb: season %d of show %d: %w", season, showID, err)
 	}
 
@@ -244,12 +261,12 @@ func (c *client) Season(ctx context.Context, showID, season int) (domain.Season,
 			Runtime: runtime,
 		})
 	}
-	return domain.Season{Number: number, Episodes: episodes}, nil
+	return domain.Season{Number: number, Language: languageOrDefault(language), Episodes: episodes}, nil
 }
 
 // get performs one request and decodes a JSON response. The API key and the
 // language are added here so that no caller can forget either.
-func (c *client) get(ctx context.Context, path string, query url.Values, target any) error {
+func (c *client) get(ctx context.Context, path string, query url.Values, language string, target any) error {
 	if c.apiKey == "" {
 		return errors.New("the TMDB API key is not configured")
 	}
@@ -261,7 +278,7 @@ func (c *client) get(ctx context.Context, path string, query url.Values, target 
 		}
 	}
 	values.Set("api_key", c.apiKey)
-	values.Set("language", "en-US")
+	values.Set("language", languageOrDefault(language))
 
 	endpoint := c.baseURL + path + "?" + values.Encode()
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
@@ -309,6 +326,17 @@ func readErrorMessage(response *http.Response) string {
 		return ""
 	}
 	return strings.TrimSpace(body.StatusMessage)
+}
+
+// languageOrDefault returns the tag a request asks TMDB for. An empty tag is a
+// caller saying nothing about a language, which is not an error: the pipeline
+// still has to be able to look a disc up when no metadata language is set.
+func languageOrDefault(tag string) string {
+	tag = strings.TrimSpace(tag)
+	if tag == "" {
+		return DefaultLanguage
+	}
+	return tag
 }
 
 // yearOf returns the year from a TMDB date, which is an ISO date or an empty

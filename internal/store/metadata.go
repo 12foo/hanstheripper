@@ -85,7 +85,9 @@ func (db *DB) ShowByTMDB(ctx context.Context, tmdbID int) (domain.Show, bool, er
 }
 
 // SaveSeason records the episode list of one season. The pair (show, season)
-// is the identity, so every disc of the same season reuses one request.
+// is the identity, so every disc of the same season reuses one request. The
+// list is stored in the language its titles are in; a lookup in another
+// language fetches the season again and replaces it.
 func (db *DB) SaveSeason(ctx context.Context, showID int64, season domain.Season) error {
 	return insertSeason(ctx, db.sql, showID, season)
 }
@@ -104,25 +106,29 @@ func insertSeason(ctx context.Context, db execer, showID int64, season domain.Se
 	}
 
 	if _, err := db.ExecContext(ctx, `
-		INSERT INTO seasons (show_id, season, episodes_json, fetched_at)
-		VALUES (?, ?, ?, ?)
+		INSERT INTO seasons (show_id, season, language, episodes_json, fetched_at)
+		VALUES (?, ?, ?, ?, ?)
 		ON CONFLICT(show_id, season) DO UPDATE SET
+			language = excluded.language,
 			episodes_json = excluded.episodes_json,
 			fetched_at = excluded.fetched_at`,
-		showID, season.Number, string(encoded), now(),
+		showID, season.Number, season.Language, string(encoded), now(),
 	); err != nil {
 		return fmt.Errorf("store: save season %d of show %d: %w", season.Number, showID, err)
 	}
 	return nil
 }
 
-// Season returns a cached season. The second result reports whether the row
-// exists, so a caller can distinguish "not fetched yet" from an error.
-func (db *DB) Season(ctx context.Context, showID int64, number int) (domain.Season, bool, error) {
+// Season returns the cached episode list of one season in the requested
+// language. The second result reports whether a row exists for this language:
+// a list that was fetched in another language counts as absent, so the caller
+// fetches it again and replaces the stored one. Episode titles end up in the
+// library paths, so a stale language is worse than a second request.
+func (db *DB) Season(ctx context.Context, showID int64, number int, language string) (domain.Season, bool, error) {
 	var encoded string
 	err := db.sql.QueryRowContext(ctx, `
-		SELECT episodes_json FROM seasons WHERE show_id = ? AND season = ?`,
-		showID, number,
+		SELECT episodes_json FROM seasons WHERE show_id = ? AND season = ? AND language = ?`,
+		showID, number, language,
 	).Scan(&encoded)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.Season{}, false, nil
@@ -135,7 +141,7 @@ func (db *DB) Season(ctx context.Context, showID int64, number int) (domain.Seas
 	if err := json.Unmarshal([]byte(encoded), &episodes); err != nil {
 		return domain.Season{}, false, fmt.Errorf("store: decode season %d of show %d: %w", number, showID, err)
 	}
-	return domain.Season{Number: number, Episodes: episodes}, true, nil
+	return domain.Season{Number: number, Language: language, Episodes: episodes}, true, nil
 }
 
 // pruneOrphanedMetadata removes shows and their seasons that no disc refers

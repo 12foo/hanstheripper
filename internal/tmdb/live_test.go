@@ -27,7 +27,7 @@ func TestLiveSearch(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 
-	movies, err := client.SearchMovie(ctx, "The Matrix", 1999)
+	movies, err := client.SearchMovie(ctx, "The Matrix", 1999, DefaultLanguage)
 	if err != nil {
 		t.Fatalf("SearchMovie: %v", err)
 	}
@@ -38,7 +38,7 @@ func TestLiveSearch(t *testing.T) {
 		t.Errorf("first movie hit = %d (%q), want 603", movies[0].TMDBID, movies[0].Title)
 	}
 
-	movie, err := client.Movie(ctx, movies[0].TMDBID)
+	movie, err := client.Movie(ctx, movies[0].TMDBID, DefaultLanguage)
 	if err != nil {
 		t.Fatalf("Movie: %v", err)
 	}
@@ -61,7 +61,7 @@ func TestLiveSearch(t *testing.T) {
 		t.Errorf("movie plan = %q (%v), want a resolved plan", moviePlan.Reason, moviePlan.Notes)
 	}
 
-	shows, err := client.SearchShow(ctx, "Game of Thrones")
+	shows, err := client.SearchShow(ctx, "Game of Thrones", DefaultLanguage)
 	if err != nil {
 		t.Fatalf("SearchShow: %v", err)
 	}
@@ -72,7 +72,7 @@ func TestLiveSearch(t *testing.T) {
 		t.Errorf("first show hit = %d (%q), want 1399", shows[0].TMDBID, shows[0].Name)
 	}
 
-	showDetail, err := client.Show(ctx, shows[0].TMDBID)
+	showDetail, err := client.Show(ctx, shows[0].TMDBID, DefaultLanguage)
 	if err != nil {
 		t.Fatalf("Show: %v", err)
 	}
@@ -80,7 +80,7 @@ func TestLiveSearch(t *testing.T) {
 		t.Errorf("show detail = %+v", showDetail)
 	}
 
-	season, err := client.Season(ctx, shows[0].TMDBID, 1)
+	season, err := client.Season(ctx, shows[0].TMDBID, 1, DefaultLanguage)
 	if err != nil {
 		t.Fatalf("Season: %v", err)
 	}

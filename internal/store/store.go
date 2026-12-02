@@ -70,6 +70,7 @@ CREATE TABLE IF NOT EXISTS seasons (
     id            INTEGER PRIMARY KEY,
     show_id       INTEGER NOT NULL REFERENCES shows(id),
     season        INTEGER NOT NULL,
+    language      TEXT NOT NULL,
     episodes_json TEXT NOT NULL,
     fetched_at    TEXT NOT NULL,
     UNIQUE(show_id, season)

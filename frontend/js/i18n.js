@@ -13,21 +13,41 @@
 import m from './mithril.js';
 
 // Every language that has a file in frontend/i18n/. The label is written in
-// the language itself, so that a reader can find their own in the switch.
+// the language itself, so that a reader can find their own in the switch. The
+// codes are language tags rather than bare languages, because the same tag is
+// what the metadata_language setting holds and what TMDB expects.
 export const languages = [
-  { code: 'en', label: 'English' },
-  { code: 'de', label: 'Deutsch' },
+  { code: 'en-US', label: 'English' },
+  { code: 'de-DE', label: 'Deutsch' },
 ];
 
-const fallbackCode = 'en';
+const fallbackCode = 'en-US';
 const storageKey = 'hanstheripper.language';
 
 const catalogs = new Map();
 const loading = new Map();
 let currentCode = fallbackCode;
 
-function normalise(tag) {
+// baseOf returns the language part of a tag, so that a preference for a
+// regional variant can be folded onto the catalogue this build has.
+function baseOf(tag) {
   return String(tag || '').toLowerCase().split('-')[0];
+}
+
+// match finds the catalogue for a browser preference or a stored choice. The
+// exact tag wins and the same base language comes second, so de-AT reads de-DE
+// and en-GB reads en-US. A language this build has no catalogue for is ignored
+// rather than approximated: a Swedish browser gets English, not German.
+function match(tag) {
+  const text = String(tag || '').toLowerCase();
+  if (text === '') return null;
+
+  const exact = languages.find((language) => language.code.toLowerCase() === text);
+  if (exact) return exact.code;
+
+  const base = baseOf(text);
+  const same = languages.find((language) => baseOf(language.code) === base);
+  return same ? same.code : null;
 }
 
 function stored() {
@@ -49,18 +69,18 @@ function remember(code) {
 
 // A choice made in the switch wins. Otherwise the browser's preferences are
 // tried in order, and the first one that names a language we have is used.
-// A preference we do not have is ignored rather than approximated: a Swedish
-// browser gets English, not German.
+// The switch has stored bare language codes in the past, which the base
+// language match still reads, so an existing choice survives the change.
 function detect() {
-  const code = stored();
-  if (languages.some((language) => language.code === code)) return code;
+  const code = match(stored());
+  if (code) return code;
 
   const preferences =
     navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language];
 
   for (const preference of preferences) {
-    const candidate = normalise(preference);
-    if (languages.some((language) => language.code === candidate)) return candidate;
+    const candidate = match(preference);
+    if (candidate) return candidate;
   }
   return fallbackCode;
 }

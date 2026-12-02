@@ -17,32 +17,49 @@ import (
 )
 
 // fakeTMDBClient answers the API tests with fixed search results and records.
+// It fails the test when a call names no language, because every lookup path is
+// expected to resolve one before it reaches the client.
 type fakeTMDBClient struct {
 	movieHits []tmdb.MovieHit
 	showHits  []tmdb.ShowHit
 	movie     domain.Movie
 	show      domain.Show
 	season    domain.Season
+	// languages records the language of every call.
+	languages *[]string
 }
 
-func (f fakeTMDBClient) SearchMovie(context.Context, string, int) ([]tmdb.MovieHit, error) {
+func (f fakeTMDBClient) record(language string) {
+	if f.languages != nil {
+		*f.languages = append(*f.languages, language)
+	}
+}
+
+func (f fakeTMDBClient) SearchMovie(_ context.Context, _ string, _ int, language string) ([]tmdb.MovieHit, error) {
+	f.record(language)
 	return f.movieHits, nil
 }
 
-func (f fakeTMDBClient) Movie(context.Context, int) (domain.Movie, error) {
+func (f fakeTMDBClient) Movie(_ context.Context, _ int, language string) (domain.Movie, error) {
+	f.record(language)
 	return f.movie, nil
 }
 
-func (f fakeTMDBClient) SearchShow(context.Context, string) ([]tmdb.ShowHit, error) {
+func (f fakeTMDBClient) SearchShow(_ context.Context, _ string, language string) ([]tmdb.ShowHit, error) {
+	f.record(language)
 	return f.showHits, nil
 }
 
-func (f fakeTMDBClient) Show(context.Context, int) (domain.Show, error) {
+func (f fakeTMDBClient) Show(_ context.Context, _ int, language string) (domain.Show, error) {
+	f.record(language)
 	return f.show, nil
 }
 
-func (f fakeTMDBClient) Season(context.Context, int, int) (domain.Season, error) {
-	return f.season, nil
+func (f fakeTMDBClient) Season(_ context.Context, _, _ int, language string) (domain.Season, error) {
+	f.record(language)
+	season := f.season
+	season.Language = language
+	return season, nil
 }
 
 func tmdbTestServer(t *testing.T, client tmdb.Client) (http.Handler, *store.DB) {
@@ -102,6 +119,95 @@ func TestTMDBSearchReturnsBothKinds(t *testing.T) {
 	second := results[1].(map[string]any)
 	if second["kind"] != "tv" || second["title"] != "A Show" {
 		t.Errorf("second result = %v", second)
+	}
+}
+
+func TestTMDBSearchAsksForTheLanguageOfTheInterface(t *testing.T) {
+	var languages []string
+	client := fakeTMDBClient{
+		movieHits: []tmdb.MovieHit{{TMDBID: 603, Title: "Die Matrix", Year: 1999}},
+		languages: &languages,
+	}
+	handler, _ := tmdbTestServer(t, client)
+
+	rec, body := do(t, handler, http.MethodGet, "/api/tmdb/search?kind=movie&query=matrix&language=de-DE", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %v", rec.Code, body)
+	}
+	if len(languages) != 1 || languages[0] != "de-DE" {
+		t.Fatalf("languages = %v, want de-DE", languages)
+	}
+	results, _ := body["results"].([]any)
+	if len(results) != 1 {
+		t.Fatalf("results = %v", results)
+	}
+	if title := results[0].(map[string]any)["title"]; title != "Die Matrix" {
+		t.Errorf("result title = %v, want the name in the requested language", title)
+	}
+}
+
+// A request that names no language, as a script or an older page would, gets
+// the configured one instead of failing.
+func TestTMDBSearchFallsBackToTheConfiguredLanguage(t *testing.T) {
+	var languages []string
+	client := fakeTMDBClient{
+		movieHits: []tmdb.MovieHit{{TMDBID: 603, Title: "The Matrix", Year: 1999}},
+		languages: &languages,
+	}
+	handler, _ := tmdbTestServer(t, client)
+
+	rec, body := do(t, handler, http.MethodGet, "/api/tmdb/search?kind=movie&query=matrix", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %v", rec.Code, body)
+	}
+	if len(languages) != 1 || languages[0] != config.Default().MetadataLanguage {
+		t.Fatalf("languages = %v, want the configured %q", languages, config.Default().MetadataLanguage)
+	}
+}
+
+func TestTMDBSearchRejectsALanguageThatIsNotATag(t *testing.T) {
+	handler, _ := tmdbTestServer(t, fakeTMDBClient{})
+
+	rec, body := do(t, handler, http.MethodGet, "/api/tmdb/search?query=matrix&language=german", nil)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, body = %v", rec.Code, body)
+	}
+	message, _ := body["error"].(string)
+	if !strings.Contains(message, "language tag") {
+		t.Errorf("error = %q, want it to name the problem", message)
+	}
+}
+
+// The lookup asks for the interface language too, so the titles the operator
+// picks and the paths stored from them are in the language they are reading.
+func TestTMDBLookupAsksForTheLanguageOfTheInterface(t *testing.T) {
+	var languages []string
+	client := fakeTMDBClient{
+		movie:     domain.Movie{TMDBID: 603, Title: "Die Matrix", Year: 1999, Runtime: 121 * time.Minute},
+		languages: &languages,
+	}
+	handler, db := tmdbTestServer(t, client)
+
+	discID := strings.Repeat("ef", 32)
+	saveScanWithTitles(t, db, discID, []domain.Title{
+		{SourceFileName: "00001.mpls", Duration: 120 * time.Minute, Info: &domain.TitleInfo{
+			SourceFileName: "00001.mpls", Duration: 120 * time.Minute,
+			Tracks: []domain.Track{{Kind: domain.TrackAudio, Language: "eng", Channels: 2}},
+		}},
+	})
+
+	rec, body := do(t, handler, http.MethodPost, "/api/discs/"+discID+"/mapping/lookup", map[string]any{
+		"kind": "movie", "tmdb_id": 603, "language": "de-DE",
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("lookup status = %d, body = %v", rec.Code, body)
+	}
+	if len(languages) != 1 || languages[0] != "de-DE" {
+		t.Fatalf("languages = %v, want de-DE", languages)
+	}
+	decision, _ := body["decision"].(map[string]any)
+	if decision["title"] != "Die Matrix" {
+		t.Errorf("decision = %v, want the name in the requested language", decision)
 	}
 }
 
@@ -222,7 +328,7 @@ func TestTMDBShowLookupSuggestsEpisodesWithoutStoringTheSeason(t *testing.T) {
 	if err != nil || !found {
 		t.Fatalf("the show was not stored: found=%v err=%v", found, err)
 	}
-	season, cached, err := db.Season(context.Background(), show.ID, 2)
+	season, cached, err := db.Season(context.Background(), show.ID, 2, "en-US")
 	if err != nil || !cached {
 		t.Fatalf("the season was not stored: cached=%v err=%v", cached, err)
 	}

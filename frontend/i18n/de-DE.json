@@ -53,6 +53,8 @@
   "field.tmdbKey.hintMissing": "Es ist kein Schlüssel gespeichert. Ohne ihn kann die Pipeline keine Metadaten abrufen.",
   "field.tmdbKey.placeholderSet": "unverändert",
   "field.tmdbKey.placeholderMissing": "erforderlich",
+  "field.metadataLanguage.label": "Sprache der Metadaten",
+  "field.metadataLanguage.hint": "Sprache der Titel, die die automatische Suche speichert, und der daraus gebildeten Bibliothekspfade. Die manuelle Suche in der Review-Ansicht nutzt die Sprache der Oberfläche.",
   "section.behaviour.title": "Verhalten",
   "section.behaviour.description": "Wie viel gleichzeitig läuft und was gerippt wird.",
   "field.minTitle.label": "Mindestlänge eines Titels",

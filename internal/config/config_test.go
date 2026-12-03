@@ -79,6 +79,7 @@ func TestLoadRoundTrip(t *testing.T) {
 	want.MakeMKVKey = "M-operator-key"
 	want.EncodeWorkers = 3
 	want.RipAllStreams = true
+	want.AutomaticMapping = false
 	want.MinTitleSeconds = 900
 	want.AudioLangs = []string{"eng", "ger", "fre"}
 	want.SubtitleLangs = []string{"eng"}

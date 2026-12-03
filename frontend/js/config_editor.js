@@ -354,6 +354,16 @@ export function ConfigEditor() {
         }),
         m(
           Field,
+          { label: t('field.automaticMapping.label') },
+          m(Toggle, {
+            label: t('toggle.automaticMapping.label'),
+            hint: t('toggle.automaticMapping.hint'),
+            checked: state.data.config.automatic_mapping,
+            onchange: (checked) => update({ automatic_mapping: checked }),
+          }),
+        ),
+        m(
+          Field,
           { label: t('field.streams.label') },
           m(Toggle, {
             label: t('toggle.ripAll.label'),

@@ -98,6 +98,12 @@ var (
 // A failure here is not a scan failure. The disc was read successfully, and a
 // metadata problem must not send the operator back to the drive.
 func (w *analyzer) lookupMetadata(ctx context.Context, disc domain.Disc, info domain.DiscInfo, ident discIdentity, titles []domain.Title, cfg config.Config, logFile *os.File) {
+	if !cfg.AutomaticMapping {
+		w.app.log.Info("metadata lookup skipped", "disc", disc.ID, "reason", "automatic mapping is disabled")
+		logMetadata(logFile, "metadata: automatic mapping is disabled, so the disc stays in review")
+		return
+	}
+
 	client := w.app.Metadata()
 	if client == nil {
 		return

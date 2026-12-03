@@ -97,6 +97,12 @@ type Config struct {
 	MinTitleSeconds int  `toml:"min_title_seconds"`
 	EncodeWorkers   int  `toml:"encode_workers"`
 	RipAllStreams   bool `toml:"rip_all_streams"`
+	// AutomaticMapping is whether a scan searches TMDB for a movie disc and
+	// applies the mapping when the metadata confirms the titles. With it off,
+	// every new disc stays in review with the reason "mapping" and the
+	// operator maps it by hand. The manual TMDB search in the review view is
+	// not affected.
+	AutomaticMapping bool `toml:"automatic_mapping"`
 
 	// Language preferences, as ISO 639-2/B codes. They are normalized when
 	// the configuration is loaded.
@@ -144,9 +150,10 @@ func Default() Config {
 		TMDBAPIKey:      "",
 		DefaultLanguage: "en-US",
 
-		MinTitleSeconds: 600,
-		EncodeWorkers:   1,
-		RipAllStreams:   false,
+		MinTitleSeconds:  600,
+		EncodeWorkers:    1,
+		RipAllStreams:    false,
+		AutomaticMapping: true,
 
 		AudioLangs:    []string{"eng", "ger"},
 		SubtitleLangs: []string{"eng", "ger"},

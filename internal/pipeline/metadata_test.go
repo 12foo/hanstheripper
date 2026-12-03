@@ -171,6 +171,56 @@ func TestAnalyzerMapsAMovieFromMetadata(t *testing.T) {
 	}
 }
 
+// With automatic mapping turned off, a movie disc that the lookup would
+// otherwise confirm still waits in review, and the scan does not contact
+// TMDB at all.
+func TestAnalyzerDoesNotLookUpWhenAutomaticMappingIsOff(t *testing.T) {
+	root := writeDiscTree(t)
+	info := domain.DiscInfo{
+		Name: "The Matrix (1999)",
+		Titles: []domain.TitleInfo{
+			{Index: 0, SourceFileName: "00001.mpls", Duration: 120 * time.Minute, Tracks: audioTracks()},
+			{Index: 1, SourceFileName: "00002.mpls", Duration: 8 * time.Minute, Tracks: audioTracks()},
+		},
+	}
+	var searches []string
+	metadata := fakeMetadata{
+		movieHits: []tmdb.MovieHit{{TMDBID: 603, Title: "The Matrix", Year: 1999}},
+		movie:     domain.Movie{TMDBID: 603, Title: "The Matrix", Year: 1999, Runtime: 121 * time.Minute},
+		searches:  &searches,
+	}
+	app, db, cfg := testScanApp(t, Drivers{MakeMKV: fakeMakeMKV{info: info}, Metadata: metadata}, &fakeDrive{root: root})
+	cfg.AutomaticMapping = false
+	app.deps.Config.Set(cfg)
+
+	ctx := context.Background()
+	if err := newAnalyzer(app).scan(ctx); err != nil {
+		t.Fatalf("scan: %v", err)
+	}
+
+	discs, err := db.ListDiscs(ctx, "")
+	if err != nil || len(discs) != 1 {
+		t.Fatalf("ListDiscs: %d discs, %v", len(discs), err)
+	}
+	disc := discs[0]
+	if disc.State != domain.DiscNeedsInfo || disc.Reason != domain.ReasonMapping || disc.Kind != domain.KindUnknown {
+		t.Errorf("disc = %+v, want needs_info/mapping without metadata", disc)
+	}
+	if len(searches) != 0 {
+		t.Errorf("searches = %v, want no lookup", searches)
+	}
+
+	titles, err := db.Titles(ctx, disc.ID)
+	if err != nil {
+		t.Fatalf("Titles: %v", err)
+	}
+	for _, title := range titles {
+		if title.Role != domain.RoleUnknown {
+			t.Errorf("title %s was mapped anyway: %+v", title.SourceFileName, title)
+		}
+	}
+}
+
 // A television disc is never mapped by the scan, however well the episode
 // runtimes fit. Episode matching needs the operator, so the disc waits in
 // review and no show is stored.

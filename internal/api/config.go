@@ -43,9 +43,10 @@ type configData struct {
 	// titles in.
 	DefaultLanguage string `json:"default_language"`
 
-	MinTitleSeconds int  `json:"min_title_seconds"`
-	EncodeWorkers   int  `json:"encode_workers"`
-	RipAllStreams   bool `json:"rip_all_streams"`
+	MinTitleSeconds  int  `json:"min_title_seconds"`
+	EncodeWorkers    int  `json:"encode_workers"`
+	RipAllStreams    bool `json:"rip_all_streams"`
+	AutomaticMapping bool `json:"automatic_mapping"`
 
 	AudioLangs    []string `json:"audio_langs"`
 	SubtitleLangs []string `json:"subtitle_langs"`
@@ -373,29 +374,30 @@ func configToData(c config.Config) configData {
 	}
 
 	return configData{
-		DBPath:          c.DBPath,
-		StagingDir:      c.StagingDir,
-		MoviesRoot:      c.MoviesRoot,
-		TVRoot:          c.TVRoot,
-		Device:          c.Drive,
-		MakeMKVCon:      c.MakeMKVCon,
-		MakeMKVHome:     c.MakeMKVHome,
-		FFmpeg:          c.FFmpeg,
-		FFprobe:         c.FFprobe,
-		TMDBAPIKey:      "",
-		TMDBKeySet:      c.TMDBAPIKey != "",
-		MakeMKVKey:      "",
-		MakeMKVSet:      c.MakeMKVKey != "",
-		DefaultLanguage: c.DefaultLanguage,
-		MinTitleSeconds: c.MinTitleSeconds,
-		EncodeWorkers:   c.EncodeWorkers,
-		RipAllStreams:   c.RipAllStreams,
-		AudioLangs:      c.AudioLangs,
-		SubtitleLangs:   c.SubtitleLangs,
-		ProbeTimeout:    config.FormatDuration(c.ProbeTimeout),
-		InfoTimeout:     config.FormatDuration(c.InfoTimeout),
-		RipTimeout:      config.FormatDuration(c.RipTimeout),
-		EncodeTimeout:   config.FormatDuration(c.EncodeTimeout),
+		DBPath:           c.DBPath,
+		StagingDir:       c.StagingDir,
+		MoviesRoot:       c.MoviesRoot,
+		TVRoot:           c.TVRoot,
+		Device:           c.Drive,
+		MakeMKVCon:       c.MakeMKVCon,
+		MakeMKVHome:      c.MakeMKVHome,
+		FFmpeg:           c.FFmpeg,
+		FFprobe:          c.FFprobe,
+		TMDBAPIKey:       "",
+		TMDBKeySet:       c.TMDBAPIKey != "",
+		MakeMKVKey:       "",
+		MakeMKVSet:       c.MakeMKVKey != "",
+		DefaultLanguage:  c.DefaultLanguage,
+		MinTitleSeconds:  c.MinTitleSeconds,
+		EncodeWorkers:    c.EncodeWorkers,
+		RipAllStreams:    c.RipAllStreams,
+		AutomaticMapping: c.AutomaticMapping,
+		AudioLangs:       c.AudioLangs,
+		SubtitleLangs:    c.SubtitleLangs,
+		ProbeTimeout:     config.FormatDuration(c.ProbeTimeout),
+		InfoTimeout:      config.FormatDuration(c.InfoTimeout),
+		RipTimeout:       config.FormatDuration(c.RipTimeout),
+		EncodeTimeout:    config.FormatDuration(c.EncodeTimeout),
 		Encode: encodeData{
 			Video:      videoData{Format: c.Encode.Video.Format},
 			CustomArgs: c.Encode.CustomArgs,
@@ -413,23 +415,24 @@ func configToData(c config.Config) configData {
 // read as "no limit" in the config file.
 func (d configData) toConfig() (config.Config, []string) {
 	cfg := config.Config{
-		DBPath:          d.DBPath,
-		StagingDir:      d.StagingDir,
-		MoviesRoot:      d.MoviesRoot,
-		TVRoot:          d.TVRoot,
-		Drive:           d.Device,
-		MakeMKVCon:      d.MakeMKVCon,
-		MakeMKVHome:     d.MakeMKVHome,
-		FFmpeg:          d.FFmpeg,
-		FFprobe:         d.FFprobe,
-		TMDBAPIKey:      d.TMDBAPIKey,
-		MakeMKVKey:      d.MakeMKVKey,
-		DefaultLanguage: d.DefaultLanguage,
-		MinTitleSeconds: d.MinTitleSeconds,
-		EncodeWorkers:   d.EncodeWorkers,
-		RipAllStreams:   d.RipAllStreams,
-		AudioLangs:      d.AudioLangs,
-		SubtitleLangs:   d.SubtitleLangs,
+		DBPath:           d.DBPath,
+		StagingDir:       d.StagingDir,
+		MoviesRoot:       d.MoviesRoot,
+		TVRoot:           d.TVRoot,
+		Drive:            d.Device,
+		MakeMKVCon:       d.MakeMKVCon,
+		MakeMKVHome:      d.MakeMKVHome,
+		FFmpeg:           d.FFmpeg,
+		FFprobe:          d.FFprobe,
+		TMDBAPIKey:       d.TMDBAPIKey,
+		MakeMKVKey:       d.MakeMKVKey,
+		DefaultLanguage:  d.DefaultLanguage,
+		MinTitleSeconds:  d.MinTitleSeconds,
+		EncodeWorkers:    d.EncodeWorkers,
+		RipAllStreams:    d.RipAllStreams,
+		AutomaticMapping: d.AutomaticMapping,
+		AudioLangs:       d.AudioLangs,
+		SubtitleLangs:    d.SubtitleLangs,
 		Encode: config.Encode{
 			Video:      config.Video{Format: d.Encode.Video.Format},
 			CustomArgs: d.Encode.CustomArgs,

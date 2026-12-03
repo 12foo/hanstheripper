@@ -110,6 +110,9 @@ func TestGetConfigMasksSecret(t *testing.T) {
 	if got := data["encode_workers"]; got != float64(1) {
 		t.Errorf("encode_workers = %v, want 1", got)
 	}
+	if got := data["automatic_mapping"]; got != true {
+		t.Errorf("automatic_mapping = %v, want true", got)
+	}
 }
 
 func TestGetConfigUsesDefaultsWhenFileIsMissing(t *testing.T) {
@@ -160,6 +163,7 @@ func TestPutConfigWritesAndKeepsStoredKey(t *testing.T) {
 	body := getConfig(t, handler)
 	data := dataOf(t, body)
 	data["encode_workers"] = 4
+	data["automatic_mapping"] = false
 	data["audio_langs"] = []string{"eng"}
 	data["tmdb_api_key"] = ""
 	data["makemkv_key"] = ""
@@ -181,6 +185,9 @@ func TestPutConfigWritesAndKeepsStoredKey(t *testing.T) {
 	}
 	if loaded.EncodeWorkers != 4 {
 		t.Errorf("encode_workers = %d, want 4", loaded.EncodeWorkers)
+	}
+	if loaded.AutomaticMapping {
+		t.Error("automatic_mapping = true, want false")
 	}
 	if loaded.TMDBAPIKey != "secret-key" {
 		t.Errorf("tmdb key = %q, want the stored key to survive an empty field", loaded.TMDBAPIKey)

@@ -152,14 +152,10 @@ func Write(out io.Writer, c Config) error {
 
 	w.line("")
 	w.line("[encode.video]")
+	w.line("# A format describes the outcome: codec, encoder family, height cap,")
+	w.line("# quality, and speed. It names an entry in presets.json; the encoder")
+	w.line("# derives the flags from it, from the source, and from this machine.")
 	w.line("format = %s", quote(c.Encode.Video.Format))
-
-	w.line("")
-	w.line("# Reserved for hardware-accelerated encoding. Nothing reads these fields")
-	w.line("# yet, and enabling them is rejected.")
-	w.line("[encode.hardware]")
-	w.line("enabled = %s", strconv.FormatBool(c.Encode.Hardware.Enabled))
-	w.line("device  = %s", quote(c.Encode.Hardware.Device))
 
 	w.line("")
 	w.line("# --- audio targets ---------------------------------------------------")

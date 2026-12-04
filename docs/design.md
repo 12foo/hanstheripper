@@ -6,6 +6,37 @@ the result with ffmpeg, and publishes it into a Jellyfin-compatible library on N
 The document describes the behaviour that exists. Features that are only planned are marked
 as not implemented, so that a reader does not mistake a proposal for working code.
 
+## External programs
+
+The service shells out to programs it does not ship. Everything below has to be installed on
+the machine that runs the server, in `PATH`, unless the configuration key names an absolute
+path.
+
+| Program | Used for | Configured by |
+| --- | --- | --- |
+| `makemkvcon` | Reading a disc's title list and ripping | `makemkvcon` |
+| `ffprobe` | Checking a ripped and an encoded file | `ffprobe` |
+| `ffmpeg` | Encoding a ripped title | `ffmpeg` |
+| `udisksctl` | Mounting the disc read-only and unmounting it again for the identity hash | not configurable |
+| `udevadm` | Asking the drive whether it holds media | not configurable |
+| `blockdev` | Reading the device size | not configurable |
+| `eject` | Ejecting the disc once nothing is left to rip | not configurable |
+| `nvidia-smi` | Reading the graphics card's compute capability for a hardware preset | not configurable |
+
+`udisksctl` is the one that is easy to miss. It belongs to the udisks2 package but is
+usually installed with a desktop environment, so a minimal or headless install does not have
+it, and a scan fails at the mount step with an error naming the program. `udevadm` comes with
+systemd. `blockdev` comes with util-linux. `eject` is its own package on some distributions.
+
+`nvidia-smi` ships with the NVIDIA driver and is only needed for a `hardware` preset. When it
+is absent, the server reports no graphics capability: a hardware format then fails with a
+message saying so, and a software format is unaffected. It is queried once per process, so a
+missing program costs nothing after the first answer.
+
+`makemkvcon`, `ffmpeg`, and `ffprobe` are checked at startup, and a missing one is logged as a
+warning. The other programs are not checked ahead of time; a missing one fails the operation
+that needs it.
+
 ## Purpose and scope
 
 A person inserts a disc, the system identifies it and scans its titles, the operator maps the
@@ -138,8 +169,8 @@ MakeMKV version, and reinserting the same content produces the same key.
 
 A scan does the following:
 
-1. Check that the drive reports media.
-2. Mount the disc read-only and identify its format.
+1. Check that the drive reports media, with `udevadm info` on the device.
+2. Mount the disc read-only with `udisksctl mount` and identify its format.
 3. Compute the identity hash.
 4. If the hash belongs to a completed disc that is still in the history, stop. The disc is
    not scanned again, its titles are not rewritten, and its last-seen time is not changed.
@@ -522,21 +553,61 @@ written to `staging/<disc_id>/out/<title_id>.mkv`. A full-length title maps chap
 rows, if they are ever implemented, would not.
 
 The video format is an ID from `presets.json`. The embedded copy is used unless a
-`presets.json` beside the executable overrides it. The table includes software H.265 and
-H.264 presets, NVENC, QSV, and AMF presets, each with and without a 1080p height cap, and a
-`copy` preset. The configuration names one ID; the encoder owns the flags.
+`presets.json` beside the executable overrides it. A preset describes an outcome, not an
+argument list: its codec (`hevc`, `h264`, or `copy`), its encoder family (`hardware` or
+`software`), its height cap, its quality, and its speed. The table offers H.265 and H.264 at
+the 1080p cap and at the source resolution, in both families, plus `copy`. The configuration
+names one ID; the encoder owns the flags.
 
-A preset with a height cap carries scaling arguments such as `-vf scale=-2:1080`. The encoder
-applies them only when the source height reported by ffprobe is greater than the cap. A
-source that is already shorter is not scaled up. A preset must have both a cap and scaling
-arguments or neither. The `copy` preset has neither.
+One resolver turns a preset plus the source plus the machine's capabilities into the argument
+list. The source is the ffprobe result of the rip: codec, pixel format, height, and field
+order. The capabilities are read once per process from `nvidia-smi --query-gpu=name,compute_cap`;
+a machine without `nvidia-smi` reports no hardware encoder.
+
+A `software` preset is a deliberate operator choice and keeps every stage on the CPU, so the
+result does not depend on which graphics card is installed. A `hardware` preset does the
+opposite: it puts as much as the card allows on the GPU, and only the stages the card cannot
+handle fall back to the CPU.
+
+- A progressive 8-bit source whose codec NVDEC decodes is decoded in hardware
+  (`-hwaccel cuda -hwaccel_output_format cuda` before `-i`). If the source is taller than the
+  cap, the scaling is `scale_cuda`, so the frames never leave the card between decode and
+  encode. Without a scale, the chain has no filter at all.
+- An interlaced source is decoded on the CPU and deinterlaced with `bwdif` before anything
+  else. `mode=send_frame` keeps one frame per frame, so the frame count and the file size are
+  unchanged; `deint=all` deinterlaces the whole stream rather than relying on per-frame flags.
+  The interlaced discs in the library are DVDs, whose MPEG-2 decode costs a fraction of a
+  core, and a single well-understood filter chain is worth more there than the last few
+  percent of CPU.
+- A 10-bit HEVC source is decoded on the CPU where the card cannot decode it (Maxwell and
+  Pascal), and is converted to 8-bit where the card cannot encode 10-bit, which is the same
+  generation boundary. The picture is still produced by NVENC.
+- The encoding is always NVENC under a hardware preset. A machine without an NVIDIA device
+  fails with a message naming the reason instead of silently encoding on the CPU.
+
+Maxwell and Pascal cards accept only the legacy NVENC preset names, Turing and later accept
+`p1` to `p7`. The speed name `auto` resolves to `medium` on the former and `p5` on the latter;
+any other name is passed through unchanged.
+
+The height cap is never exceeded and never upscaled into: a source at or below the cap keeps
+its resolution, so a 1080p library file stays 1080p. Scaling resamples with `bicubic`, the same
+filter the software path uses, so choosing the hardware path does not change the picture's
+sharpness.
+
+Each encode writes the resolved plan and the resulting command line into its log, so the log
+says which decode ran and why without reading the argument list.
+
+The format check in the configuration editor runs a short synthetic encode through the plan for
+a progressive and an interlaced source, which proves that the encoder, the CUDA filters, and
+the scale exist on this machine. It reports the detected hardware alongside the answer.
+
+An operator-written preset, one that carries `args` instead of a codec, is still accepted and
+is emitted unchanged. That is the escape hatch for a format the table does not describe, and
+nothing is derived for it.
 
 `encode.custom_args` replaces the generated video, audio, and subtitle arguments. The encoder
 still supplies the input, the trim, the chapter mapping, the progress output, and the output
 path. The list must not contain `-i`.
-
-The `[encode.hardware]` table is reserved and cannot be enabled. Hardware-accelerated encoding
-is available through the hardware preset IDs, not through that table.
 
 Audio is described by `audio_targets`. Every encoded file carries one track per target for
 each kept audio language. For each combination the encoder picks a source track from the
@@ -694,7 +765,7 @@ audio_langs       = ["eng", "ger"]
 subtitle_langs    = ["eng", "ger"]
 
 [encode.video]
-format = "hevc-quality-1080p"
+format = "hevc-1080p"
 
 [encode]
 custom_args = []
@@ -715,7 +786,7 @@ title    = "5.1"
 
 Validation requires all paths, at least one audio language, at least one audio target, exactly
 one default audio target, positive timeouts, and a video format that exists in the preset
-table. `custom_args` may not contain `-i`. Enabling `[encode.hardware]` is rejected.
+table. `custom_args` may not contain `-i`.
 
 ## Hooks and disc insertion
 
@@ -855,8 +926,12 @@ pipeline is exercised:
 - **Automatic mapping needs a confirmation.** A metadata match is applied only when the title
   durations confirm it. Otherwise the disc goes to review. A guess that silently publishes the
   wrong file is worse than a disc that waits.
-- **Video formats are named presets.** The flags live in `presets.json`, so the encoder can
-  reason about height and scaling and the configuration cannot describe an impossible format.
+- **Video formats are named presets.** The flags are derived from the preset, the source, and
+  the machine, so the encoder can reason about height, scaling, and where the work runs, and
+  the configuration cannot describe an impossible format.
+- **A software preset stays on the CPU, a hardware preset uses the GPU wherever it can.**
+  The operator's choice of family is honoured; a hardware format never silently becomes a
+  software encode.
 - **Audio targets are declared.** Each file gets one track per target for each kept language,
   chosen from the ripped source tracks.
 - **Subtitles follow `subtitle_langs`.** The rip filters them; the encode copies every stream
@@ -905,7 +980,12 @@ pipeline is exercised:
 - Navigation-only hashing could in principle collide for two pressings with identical playlist
   structure but different encodings. This has not been observed.
 - Only one drive is supported.
-- The `[encode.hardware]` table is reserved. Hardware encoders are available as preset IDs.
+- Hardware encoding is NVIDIA only. A QSV or AMF machine has to describe its format with an
+  operator-written argument list in `presets.json`.
+- NVDEC decodes 8-bit H.264, HEVC, MPEG-2, and VC-1 on Maxwell and Pascal; 10-bit HEVC needs
+  Pascal or later, and 10-bit encoding needs Turing or later.
+- Deinterlacing runs on the CPU inside the filter chain. Interlaced sources are therefore the
+  one case where a hardware preset still decodes in software.
 - Staging must hold a rip plus its encoded output. The only backpressure is the free-space
   check before a rip, and the waiting state is visible only in the log.
 - The NAS must support atomic rename within a directory. Publishing copies to a temporary name

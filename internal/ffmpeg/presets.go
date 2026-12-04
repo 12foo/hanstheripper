@@ -88,22 +88,46 @@ func validatePresets(presets []Preset) error {
 		if preset.Name == "" {
 			return fmt.Errorf("%s has no name", where)
 		}
-		if len(preset.Args) == 0 {
-			return fmt.Errorf("%s has no args", where)
-		}
-		for _, arg := range append(append([]string{}, preset.Args...), preset.ScalingArgs...) {
-			if arg == "-i" {
-				return fmt.Errorf("%s contains -i, which the encoder supplies", where)
-			}
-		}
-		if (preset.MaxHeight > 0) != (len(preset.ScalingArgs) > 0) {
-			return fmt.Errorf(
-				"%s has max_height %d and %d scaling arguments; both or neither are expected",
-				where, preset.MaxHeight, len(preset.ScalingArgs),
-			)
-		}
 		if preset.MaxHeight < 0 || preset.MaxHeight%2 != 0 {
 			return fmt.Errorf("%s has an invalid height cap %d", where, preset.MaxHeight)
+		}
+
+		if !preset.isDeclarative() {
+			// An operator-written format keeps the rules it always had.
+			if len(preset.Args) == 0 {
+				return fmt.Errorf("%s has no args and no codec", where)
+			}
+			for _, arg := range append(append([]string{}, preset.Args...), preset.ScalingArgs...) {
+				if arg == "-i" {
+					return fmt.Errorf("%s contains -i, which the encoder supplies", where)
+				}
+			}
+			if (preset.MaxHeight > 0) != (len(preset.ScalingArgs) > 0) {
+				return fmt.Errorf(
+					"%s has max_height %d and %d scaling arguments; both or neither are expected",
+					where, preset.MaxHeight, len(preset.ScalingArgs),
+				)
+			}
+			continue
+		}
+
+		switch preset.Codec {
+		case "hevc", "h264":
+			if preset.Encoder != EncoderHardware && preset.Encoder != EncoderSoftware {
+				return fmt.Errorf("%s has codec %q and encoder %q; an encoder is required", where, preset.Codec, preset.Encoder)
+			}
+			if preset.Quality.CRF <= 0 || preset.Quality.CQ <= 0 {
+				return fmt.Errorf("%s has crf %d and cq %d; both must be set", where, preset.Quality.CRF, preset.Quality.CQ)
+			}
+			if preset.Speed == "" {
+				return fmt.Errorf("%s has no speed", where)
+			}
+		case "copy":
+			if preset.Encoder != "" {
+				return fmt.Errorf("%s copies the video and names the encoder %q", where, preset.Encoder)
+			}
+		default:
+			return fmt.Errorf("%s has the unknown codec %q", where, preset.Codec)
 		}
 	}
 	return nil

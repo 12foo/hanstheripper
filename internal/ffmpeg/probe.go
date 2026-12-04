@@ -92,6 +92,8 @@ type probeOutput struct {
 		Channels    int               `json:"channels"`
 		Width       int               `json:"width"`
 		Height      int               `json:"height"`
+		FieldOrder  string            `json:"field_order"`
+		PixFmt      string            `json:"pix_fmt"`
 		Duration    string            `json:"duration"`
 		Tags        map[string]string `json:"tags"`
 		Disposition struct {
@@ -119,16 +121,18 @@ func parseProbeOutput(data []byte) (domain.Media, error) {
 
 	for _, stream := range report.Streams {
 		track := domain.Track{
-			Kind:     trackKind(stream.CodecType),
-			Codec:    stream.CodecName,
-			Language: stream.Tags["language"],
-			Title:    stream.Tags["title"],
-			Channels: stream.Channels,
-			Width:    stream.Width,
-			Height:   stream.Height,
-			Lossless: isLossless(stream.CodecName, stream.Profile),
-			Forced:   stream.Disposition.Forced != 0,
-			Default:  stream.Disposition.Default != 0,
+			Kind:       trackKind(stream.CodecType),
+			Codec:      stream.CodecName,
+			Language:   stream.Tags["language"],
+			Title:      stream.Tags["title"],
+			Channels:   stream.Channels,
+			Width:      stream.Width,
+			Height:     stream.Height,
+			FieldOrder: stream.FieldOrder,
+			PixFmt:     stream.PixFmt,
+			Lossless:   isLossless(stream.CodecName, stream.Profile),
+			Forced:     stream.Disposition.Forced != 0,
+			Default:    stream.Disposition.Default != 0,
 		}
 		if track.Kind == "" {
 			continue

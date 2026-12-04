@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"hanstheripper/internal/config"
@@ -223,11 +224,11 @@ func (w *encoder) encodeSpec(
 	log io.Writer,
 ) (ffmpeg.EncodeSpec, []mapping.Warning, error) {
 	spec := ffmpeg.EncodeSpec{
-		In:           title.RipPath,
-		Out:          outPath,
-		Trim:         title.Trim,
-		SourceHeight: sourceHeight(*title.Media),
-		CustomArgs:   cfg.Encode.CustomArgs,
+		In:     title.RipPath,
+		Out:    outPath,
+		Trim:   title.Trim,
+		Source: sourceOf(*title.Media),
+		Caps:   w.app.Caps(),
 		// A split row gets -map_chapters -1, because ffmpeg would keep the
 		// source chapter timestamps, which are wrong after a trim.
 		MapChapters: title.Trim == nil,
@@ -239,9 +240,10 @@ func (w *encoder) encodeSpec(
 		spec.Expected = title.Trim.Duration
 	}
 
+	// The custom list replaces the video, audio, and subtitle groups, so there
+	// is nothing this stage can derive for them.
+	spec.CustomArgs = cfg.Encode.CustomArgs
 	if len(spec.CustomArgs) > 0 {
-		// The operator's list replaces the video, audio, and subtitle groups,
-		// so there is nothing this stage can derive for them.
 		return spec, nil, nil
 	}
 
@@ -259,15 +261,23 @@ func (w *encoder) encodeSpec(
 	return spec, warnings, nil
 }
 
-// sourceHeight returns the height of the first video stream, or zero when the
-// probe result does not say.
-func sourceHeight(media domain.Media) int {
+// sourceOf describes the picture of a ripped file for the encoder. A stream
+// the probe could not classify stays zero, which the resolver treats as "do
+// not assume": such a title is encoded the way it was before hardware
+// support existed.
+func sourceOf(media domain.Media) ffmpeg.Source {
 	for _, track := range media.Tracks {
-		if track.Kind == domain.TrackVideo {
-			return track.Height
+		if track.Kind != domain.TrackVideo {
+			continue
+		}
+		return ffmpeg.Source{
+			Codec:      track.Codec,
+			PixFmt:     track.PixFmt,
+			Height:     track.Height,
+			FieldOrder: track.FieldOrder,
 		}
 	}
-	return 0
+	return ffmpeg.Source{}
 }
 
 func formatID(spec ffmpeg.EncodeSpec) string {
@@ -345,15 +355,23 @@ func verifyEncode(title domain.Title, spec ffmpeg.EncodeSpec, media domain.Media
 			title.SourceFileName, len(video))
 	}
 
-	// The expected height is the cap when the source was taller, and the
-	// source height otherwise. An unknown source height cannot be checked.
-	expectedHeight := spec.SourceHeight
-	if scaled := ffmpeg.ScaleHeight(spec.SourceHeight, spec.Preset.MaxHeight); scaled > 0 {
-		expectedHeight = scaled
+	// The expected height is what the plan predicted: the cap when the source
+	// was taller, the source height otherwise. An unknown source height cannot
+	// be checked.
+	plan, planErr := ffmpeg.Resolve(spec.Preset, spec.Source, spec.Caps)
+	if planErr != nil {
+		return planErr
 	}
-	if expectedHeight > 0 && video[0].Height != expectedHeight {
+	if plan.Height > 0 && video[0].Height != plan.Height {
 		return fmt.Errorf("the encoded picture of %s is %d lines tall, want %d",
-			title.SourceFileName, video[0].Height, expectedHeight)
+			title.SourceFileName, video[0].Height, plan.Height)
+	}
+
+	// A chain that was supposed to deinterlace but left the frame marked
+	// interlaced encodes the comb teeth as detail, which no player can undo.
+	if plan.Deinterlaced && isInterlacedOrder(video[0].FieldOrder) {
+		writeLog(log, "warning: %s was deinterlaced but the encoded file is still marked %s",
+			title.SourceFileName, video[0].FieldOrder)
 	}
 
 	audio := media.TracksOf(domain.TrackAudio)
@@ -395,6 +413,17 @@ func writeLog(log io.Writer, format string, args ...any) {
 		return
 	}
 	fmt.Fprintf(log, format+"\n", args...)
+}
+
+// isInterlacedOrder reports whether an ffprobe field order marks a frame as
+// interlaced.
+func isInterlacedOrder(order string) bool {
+	switch strings.ToLower(strings.TrimSpace(order)) {
+	case "tt", "bb", "tb", "bt", "tff", "bff":
+		return true
+	default:
+		return false
+	}
 }
 
 // publishTitleEvent reports that one title changed and that its disc changed,

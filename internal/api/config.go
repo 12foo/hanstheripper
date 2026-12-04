@@ -61,33 +61,29 @@ type configData struct {
 	AudioTargets []audioTargetData `json:"audio_targets"`
 }
 
-// presetData is one video format as the editor sees it. The argument lists are
-// sent along so that the interface can show what a format does without
-// repeating the encoder's table in JavaScript.
+// presetData is one video format as the editor sees it. The encoder family and
+// the height cap are sent along so that the interface can tell a GPU format
+// from a CPU one without repeating the encoder's table in JavaScript.
 type presetData struct {
-	ID          string   `json:"id"`
-	Name        string   `json:"name"`
-	Args        []string `json:"args"`
-	MaxHeight   int      `json:"max_height"`
-	ScalingArgs []string `json:"scaling_args"`
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Codec     string `json:"codec"`
+	Encoder   string `json:"encoder"`
+	MaxHeight int    `json:"max_height"`
+	// Args is set only for an operator-written format, which is the one case
+	// where the flags are not derived from the codec and the encoder family.
+	Args []string `json:"args,omitempty"`
 }
 
 // encodeData mirrors config.Encode. The editor shows the video format and the
-// custom argument list; the hardware table is carried through untouched until
-// hardware support exists.
+// custom argument list; the format itself is chosen from the server's table.
 type encodeData struct {
-	Video      videoData    `json:"video"`
-	CustomArgs []string     `json:"custom_args"`
-	Hardware   hardwareData `json:"hardware"`
+	Video      videoData `json:"video"`
+	CustomArgs []string  `json:"custom_args"`
 }
 
 type videoData struct {
 	Format string `json:"format"`
-}
-
-type hardwareData struct {
-	Enabled bool   `json:"enabled"`
-	Device  string `json:"device"`
 }
 
 type audioTargetData struct {
@@ -215,7 +211,13 @@ func (s *server) checkVideoFormat(w http.ResponseWriter, r *http.Request) {
 		checkErr = ffmpeg.CheckPreset(ctx, s.currentConfig().FFmpeg, preset)
 	}
 
-	response := map[string]any{"format": preset.ID, "ok": checkErr == nil}
+	response := map[string]any{
+		"format": preset.ID,
+		"ok":     checkErr == nil,
+		// The hardware the check ran against, so that the editor can say why
+		// a GPU format is unavailable instead of only that it failed.
+		"hardware": ffmpeg.CachedCapabilities().String(),
+	}
 	if checkErr != nil {
 		response["error"] = checkErr.Error()
 	}
@@ -339,23 +341,13 @@ func presetDataOf(presets []ffmpeg.Preset) []presetData {
 	// that the JSON field names stay in one place.
 	result := make([]presetData, len(presets))
 	for i, preset := range presets {
-		// Empty lists are sent as [] rather than null, so the editor can
-		// iterate over them without a guard.
-		args := preset.Args
-		if args == nil {
-			args = []string{}
-		}
-		scaling := preset.ScalingArgs
-		if scaling == nil {
-			scaling = []string{}
-		}
-
 		result[i] = presetData{
-			ID:          preset.ID,
-			Name:        preset.Name,
-			Args:        args,
-			MaxHeight:   preset.MaxHeight,
-			ScalingArgs: scaling,
+			ID:        preset.ID,
+			Name:      preset.Name,
+			Codec:     preset.Codec,
+			Encoder:   string(preset.Encoder),
+			MaxHeight: preset.MaxHeight,
+			Args:      preset.Args,
 		}
 	}
 	return result
@@ -401,10 +393,6 @@ func configToData(c config.Config) configData {
 		Encode: encodeData{
 			Video:      videoData{Format: c.Encode.Video.Format},
 			CustomArgs: c.Encode.CustomArgs,
-			Hardware: hardwareData{
-				Enabled: c.Encode.Hardware.Enabled,
-				Device:  c.Encode.Hardware.Device,
-			},
 		},
 		AudioTargets: targets,
 	}
@@ -436,10 +424,6 @@ func (d configData) toConfig() (config.Config, []string) {
 		Encode: config.Encode{
 			Video:      config.Video{Format: d.Encode.Video.Format},
 			CustomArgs: d.Encode.CustomArgs,
-			Hardware: config.Hardware{
-				Enabled: d.Encode.Hardware.Enabled,
-				Device:  d.Encode.Hardware.Device,
-			},
 		},
 	}
 

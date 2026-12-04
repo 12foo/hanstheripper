@@ -85,9 +85,8 @@ func TestLoadRoundTrip(t *testing.T) {
 	want.SubtitleLangs = []string{"eng"}
 	want.DefaultLanguage = "de-DE"
 	want.RipTimeout = 90 * time.Minute
-	want.Encode.Video = Video{Format: "avc-quality-1080p"}
+	want.Encode.Video = Video{Format: "avc-sw-1080p"}
 	want.Encode.CustomArgs = []string{"-c:v", "libx265", "-tune", "film"}
-	want.Encode.Hardware = Hardware{Device: "/dev/dri/renderD128"}
 	want.AudioTargets = []AudioTarget{
 		{Codec: "aac", Channels: 2, Bitrate: "160k", Title: `Stereo "main"`},
 		{Codec: "eac3", Channels: 6, Bitrate: "768k", Default: true, Title: "5.1"},
@@ -170,9 +169,6 @@ custom_args = ["-i", "input.mkv"]
 [encode.video]
 format = "av1-quality"
 
-[encode.hardware]
-enabled = true
-
 [[audio_targets]]
 codec    = "aac"
 channels = 2
@@ -198,7 +194,6 @@ default  = true
 		"probe_timeout",
 		"exactly one audio target",
 		"encode.video.format must be one of",
-		"encode.hardware.enabled is not supported yet",
 		"encode.custom_args must not contain -i",
 	} {
 		if !strings.Contains(err.Error(), want) {
@@ -300,9 +295,6 @@ func TestDefaultEncodeSettings(t *testing.T) {
 	}
 	if len(cfg.Encode.CustomArgs) != 0 {
 		t.Fatalf("default custom args = %v, want none", cfg.Encode.CustomArgs)
-	}
-	if cfg.Encode.Hardware.Enabled {
-		t.Fatal("default configuration enables hardware encoding")
 	}
 }
 

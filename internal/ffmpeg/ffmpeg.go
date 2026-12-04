@@ -16,6 +16,7 @@ package ffmpeg
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -69,31 +70,81 @@ type AudioTrack struct {
 	Default  bool
 }
 
-// Preset is one video format: the flags that encode the picture, the height
-// cap the format asks for, and the flags that do the scaling.
-//
-// The cap is information for the encoder, not a flag: the arguments carry the
-// concrete height. It exists so that a shorter source is never scaled up,
-// which would add work and no detail.
+// Preset is one video format as the operator describes it: which codec, which
+// encoder family, how good, how fast, and how tall. It does not carry ffmpeg
+// flags. Resolve turns a preset plus the source plus the machine's capabilities
+// into the argument list, so one entry covers every graphics card and both
+// the hardware and the software path.
 type Preset struct {
 	// ID is the value the configuration file stores, for example
-	// "hevc-quality".
+	// "hevc-1080p".
 	ID string `json:"id"`
-	// Name is the complete label shown in the editor. Hardware and software
-	// formats are distinguished by the icon at its start.
+	// Name is the complete label shown in the editor.
 	Name string `json:"name"`
-	// Args are the video flags emitted for this format.
-	Args []string `json:"args"`
+	// Codec is "hevc", "h264", or "copy".
+	Codec string `json:"codec"`
+	// Encoder is "hardware" or "software". A software preset stays on the
+	// CPU even on a machine with a graphics card, because the operator asked
+	// for that; a hardware preset uses the GPU wherever the card allows it.
+	Encoder EncoderFamily `json:"encoder"`
 	// MaxHeight is the tallest picture the format wants. Zero keeps the
 	// source resolution.
 	MaxHeight int `json:"max_height"`
-	// ScalingArgs are emitted after Args when the source is taller than
-	// MaxHeight.
-	ScalingArgs []string `json:"scaling_args"`
+	// Quality carries the numbers for both paths. CRF is what libx265 and
+	// libx264 are given, CQ what NVENC is given; they are the same number so
+	// that choosing hardware is not silently a quality change.
+	Quality Quality `json:"quality"`
+	// Speed is the encoder's speed name: "medium" for the software
+	// encoders, a number or "auto" for NVENC. "auto" resolves to the
+	// fastest preset this card's NVENC generation supports.
+	Speed string `json:"speed"`
+	// Args, when not empty, are the whole video argument list written by the
+	// operator. Resolve emits them unchanged and derives nothing, which keeps
+	// a hand-written format working exactly as it did before presets became
+	// declarative.
+	Args []string `json:"args,omitempty"`
+	// ScalingArgs belong to an operator-written format and supply the -vf
+	// value that runs when the source is taller than MaxHeight.
+	ScalingArgs []string `json:"scaling_args,omitempty"`
+}
+
+// EncoderFamily names which processor produces the picture.
+type EncoderFamily string
+
+const (
+	// EncoderSoftware keeps every stage on the CPU.
+	EncoderSoftware EncoderFamily = "software"
+	// EncoderHardware puts the picture on the graphics card.
+	EncoderHardware EncoderFamily = "hardware"
+)
+
+// Quality is the quality setting of a preset on both paths.
+type Quality struct {
+	// CRF is the constant rate factor of libx265 and libx264.
+	CRF int `json:"crf"`
+	// CQ is the constant quantiser of NVENC.
+	CQ int `json:"cq"`
+}
+
+// UnmarshalJSON accepts both the object form and a bare number, so that a
+// hand-written preset can say 22 where this package expects the pair.
+func (q *Quality) UnmarshalJSON(data []byte) error {
+	type plain Quality
+	var object plain
+	if err := json.Unmarshal(data, &object); err == nil {
+		*q = Quality(object)
+		return nil
+	}
+	var number int
+	if err := json.Unmarshal(data, &number); err != nil {
+		return fmt.Errorf("quality must be a number or an object with crf and cq")
+	}
+	*q = Quality{CRF: number, CQ: number}
+	return nil
 }
 
 // DefaultPresetID is the format a fresh configuration names.
-const DefaultPresetID = "hevc-quality"
+const DefaultPresetID = "hevc-1080p"
 
 // EncodeSpec is everything one ffmpeg invocation needs. The argument lists
 // are already validated and contain no "-i"; the single input is In.
@@ -108,10 +159,14 @@ type EncodeSpec struct {
 	// encoder reports progress against it, and the caller verifies the
 	// encoded file against it.
 	Expected time.Duration
-	// SourceHeight is the height of the first video stream of In, as ffprobe
-	// reported it. It decides whether the preset's scaling arguments are
-	// used; zero means the height is unknown, and nothing is scaled then.
-	SourceHeight int
+	// Source describes the picture in In: codec, pixel format, height, and
+	// field order, as ffprobe reported them. Resolve uses it to decide what
+	// runs on the GPU and whether the picture has to be deinterlaced.
+	Source Source
+	// Caps is what the machine's graphics hardware can do. A zero value
+	// encodes a hardware preset with an error instead of silently falling
+	// back to the CPU.
+	Caps Capabilities
 	// Preset is the video format to encode with. It is ignored when
 	// CustomArgs is not empty.
 	Preset Preset
@@ -224,6 +279,14 @@ func (e *encoder) Encode(ctx context.Context, spec EncodeSpec) (EncodeResult, er
 
 	temporary := TemporaryPath(spec.Out)
 	if spec.Log != nil {
+		if len(spec.CustomArgs) == 0 {
+			// The plan says which decode ran and why, next to the command
+			// line that carries it out. Without it, a slower-than-expected
+			// encode means reading the arguments.
+			if plan, planErr := Resolve(spec.Preset, spec.Source, spec.Caps); planErr == nil {
+				fmt.Fprintf(spec.Log, "plan: %s\n", plan.Explain)
+			}
+		}
 		fmt.Fprintf(spec.Log, "ffmpeg %s\n", strings.Join(args, " "))
 	}
 
@@ -270,8 +333,104 @@ func (e *encoder) Encode(ctx context.Context, spec EncodeSpec) (EncodeResult, er
 // encoder, the container, or the scaling arguments on this system.
 //
 // The check does not prove that a real title will encode. It exercises the
-// preset itself, not the stream layout of a particular source file.
+// preset itself, not the stream layout of a particular source file. For a
+// declarative preset it tries both paths that the source can take: the
+// hardware path on a progressive source, which also proves that scale_cuda and
+// NVENC initialise on this card, and the software path on an interlaced one,
+// which is the chain a DVD gets.
 func CheckPreset(ctx context.Context, binary string, preset Preset) error {
+	if !preset.isDeclarative() {
+		return checkOperatorPreset(ctx, binary, preset)
+	}
+
+	caps := CachedCapabilities()
+	if preset.Encoder == EncoderHardware && !caps.NVENC() {
+		return fmt.Errorf("preset %q encodes on the GPU, but this machine reports no NVIDIA device", preset.ID)
+	}
+
+	// A capped preset needs a taller source, otherwise its scaling arguments
+	// would not run and a broken filter would go unnoticed.
+	height := 576
+	if preset.MaxHeight > 0 {
+		height = preset.MaxHeight + 2
+	}
+
+	cases := []struct {
+		name   string
+		source Source
+	}{
+		{"progressive", Source{Codec: sourceCodecFor(preset.Codec), PixFmt: "yuv420p", Height: height, FieldOrder: "progressive"}},
+		{"interlaced", Source{Codec: sourceCodecFor(preset.Codec), PixFmt: "yuv420p", Height: height, FieldOrder: "tt"}},
+	}
+
+	for _, c := range cases {
+		if err := checkPlan(ctx, binary, preset, c.source, caps); err != nil {
+			return fmt.Errorf("ffmpeg preset %q: %s source: %w", preset.ID, c.name, err)
+		}
+	}
+	return nil
+}
+
+// sourceCodecFor names a synthetic video codec that the hardware path can
+// decode, so that the check exercises the GPU decode rather than the fallback
+// branch.
+func sourceCodecFor(codec string) string {
+	if codec == "h264" {
+		return "h264"
+	}
+	return "hevc"
+}
+
+// checkPlan runs one synthetic encode through the plan that Resolve produces
+// for the given source.
+func checkPlan(ctx context.Context, binary string, preset Preset, source Source, caps Capabilities) error {
+	bin, err := tool.Open("ffmpeg", binary)
+	if err != nil {
+		return err
+	}
+
+	dir, err := os.MkdirTemp("", "hanstheripper-ffmpeg-check-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+
+	inputPath := filepath.Join(dir, "input.mkv")
+	outputPath := filepath.Join(dir, "output.mkv")
+	inputArgs := []string{
+		"-hide_banner", "-nostdin", "-v", "error", "-xerror", "-y",
+		"-f", "lavfi", "-i", fmt.Sprintf("testsrc2=size=640x%d:rate=1", source.Height),
+		"-frames:v", "1",
+		"-c:v", "mpeg4",
+		"-f", "matroska", inputPath,
+	}
+	if err := runCheck(ctx, bin, inputArgs); err != nil {
+		return fmt.Errorf("synthetic input: %w", err)
+	}
+
+	plan, err := Resolve(preset, source, caps)
+	if err != nil {
+		return err
+	}
+
+	args := []string{"-hide_banner", "-nostdin", "-v", "error", "-xerror", "-y"}
+	args = append(args, plan.InputArgs...)
+	args = append(args, "-i", inputPath, "-frames:v", "1")
+	args = append(args, plan.VideoArgs...)
+	if plan.FilterChain != "" {
+		args = append(args, "-vf", plan.FilterChain)
+	}
+	args = append(args, "-f", "matroska", outputPath)
+
+	if err := runCheck(ctx, bin, args); err != nil {
+		return err
+	}
+	return nil
+}
+
+// checkOperatorPreset runs a short encode with an argument list the operator
+// wrote. Nothing is resolved, because the list is the whole decision.
+func checkOperatorPreset(ctx context.Context, binary string, preset Preset) error {
 	bin, err := tool.Open("ffmpeg", binary)
 	if err != nil {
 		return err
@@ -371,17 +530,25 @@ func BuildArgs(spec EncodeSpec) ([]string, error) {
 		// to the start, and -t bounds how much input is read after the seek.
 		args = append(args, "-ss", seconds(spec.Trim.Start), "-t", seconds(spec.Trim.Duration))
 	}
-	args = append(args, "-i", spec.In)
 
 	if len(spec.CustomArgs) > 0 {
+		args = append(args, "-i", spec.In)
 		// The operator's list is the whole content argument list. Only the
 		// arguments no list can do without are added below.
 		args = append(args, spec.CustomArgs...)
 	} else {
+		plan, err := Resolve(spec.Preset, spec.Source, spec.Caps)
+		if err != nil {
+			return nil, err
+		}
+		// The input arguments come before -i on purpose: that is where the
+		// decoder is chosen.
+		args = append(args, plan.InputArgs...)
+		args = append(args, "-i", spec.In)
 		args = append(args, "-map", "0:v:0")
-		args = append(args, spec.Preset.Args...)
-		if ScaleHeight(spec.SourceHeight, spec.Preset.MaxHeight) > 0 {
-			args = append(args, spec.Preset.ScalingArgs...)
+		args = append(args, plan.VideoArgs...)
+		if plan.FilterChain != "" {
+			args = append(args, "-vf", plan.FilterChain)
 		}
 		args = appendAudioArgs(args, spec.Audio)
 		// The rip already filtered the subtitle streams by language, so every
@@ -419,8 +586,8 @@ func ValidateSpec(spec EncodeSpec) error {
 		}
 	}
 
-	if len(spec.CustomArgs) == 0 && len(spec.Preset.Args) == 0 {
-		errs = append(errs, errors.New("the video format has no arguments"))
+	if len(spec.CustomArgs) == 0 && spec.Preset.Codec == "" && len(spec.Preset.Args) == 0 {
+		errs = append(errs, errors.New("the video format names neither a codec nor arguments"))
 	}
 	for _, arg := range spec.CustomArgs {
 		if arg == "-i" {

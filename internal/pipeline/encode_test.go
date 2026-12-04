@@ -274,8 +274,11 @@ func TestEncoderEncodesTheRippedTitle(t *testing.T) {
 	if spec.In != title.RipPath {
 		t.Errorf("in = %q, want the ripped file %q", spec.In, title.RipPath)
 	}
-	if spec.SourceHeight != 1080 {
-		t.Errorf("source height = %d, want 1080", spec.SourceHeight)
+	if spec.Source.Height != 1080 {
+		t.Errorf("source height = %d, want 1080", spec.Source.Height)
+	}
+	if spec.Source.Codec == "" {
+		t.Errorf("the source was not described to the encoder: %+v", spec.Source)
 	}
 	if spec.Expected != time.Hour {
 		t.Errorf("expected duration = %s, want 1h", spec.Expected)
@@ -485,13 +488,16 @@ func openTestDBForEncoding(t *testing.T) *store.DB {
 func TestVerifyEncode(t *testing.T) {
 	title := domain.Title{SourceFileName: "C1", Duration: time.Hour, Media: mediaPtr(sourceMedia())}
 	spec := ffmpeg.EncodeSpec{
-		SourceHeight: 1080,
-		Expected:     time.Hour,
+		Source:   ffmpeg.Source{Codec: "h264", PixFmt: "yuv420p", Height: 1080},
+		Caps:     ffmpeg.Capabilities{},
+		Expected: time.Hour,
 		Preset: ffmpeg.Preset{
-			ID:          "hevc-quality-1080p",
-			Args:        []string{"-c:v", "libx265"},
-			MaxHeight:   1080,
-			ScalingArgs: []string{"-vf", "scale=-2:1080"},
+			ID:        "hevc-sw-1080p",
+			Codec:     "hevc",
+			Encoder:   ffmpeg.EncoderSoftware,
+			MaxHeight: 1080,
+			Quality:   ffmpeg.Quality{CRF: 22, CQ: 22},
+			Speed:     "medium",
 		},
 		Audio: []ffmpeg.AudioTrack{
 			{Source: 0, Codec: "aac", Channels: 2, Bitrate: "192k", Language: "eng"},

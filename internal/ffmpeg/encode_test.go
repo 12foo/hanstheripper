@@ -47,13 +47,13 @@ func testAudioTracks() []AudioTrack {
 
 func TestBuildArgsGeneratesTheDocumentedCommand(t *testing.T) {
 	spec := EncodeSpec{
-		In:           "/staging/picture.mkv",
-		Out:          "/staging/out/film.mkv",
-		SourceHeight: 1080,
-		Preset: Preset{
-			ID:   "hevc-quality",
-			Args: []string{"-c:v", "libx265", "-crf", "22", "-preset", "medium"},
+		In:  "/staging/picture.mkv",
+		Out: "/staging/out/film.mkv",
+		Source: Source{
+			Codec: "mpeg2video", PixFmt: "yuv420p", Height: 1080, FieldOrder: "progressive",
 		},
+		Caps:        testCapabilities(),
+		Preset:      testHardwarePreset(),
 		Audio:       testAudioTracks(),
 		MapChapters: true,
 	}
@@ -64,9 +64,11 @@ func TestBuildArgsGeneratesTheDocumentedCommand(t *testing.T) {
 	}
 
 	want := []string{
-		"-nostdin", "-y", "-i", "/staging/picture.mkv",
+		"-nostdin", "-y",
+		"-hwaccel", "cuda", "-hwaccel_output_format", "cuda",
+		"-i", "/staging/picture.mkv",
 		"-map", "0:v:0",
-		"-c:v", "libx265", "-crf", "22", "-preset", "medium",
+		"-c:v", "hevc_nvenc", "-preset", "p5", "-cq", "22", "-b:v", "0",
 		"-map", "0:a:0", "-c:a:0", "aac", "-ac:a:0", "2", "-b:a:0", "192k",
 		"-metadata:s:a:0", "language=eng", "-metadata:s:a:0", "title=Stereo",
 		"-disposition:a:0", "0",
@@ -83,16 +85,32 @@ func TestBuildArgsGeneratesTheDocumentedCommand(t *testing.T) {
 	}
 }
 
-func TestBuildArgsScalesOnlyWhenTheSourceIsTaller(t *testing.T) {
-	preset := Preset{
-		ID:          "hevc-quality-1080p",
-		Args:        []string{"-c:v", "libx265", "-crf", "22"},
-		MaxHeight:   1080,
-		ScalingArgs: []string{"-vf", "scale=-2:1080"},
+// testCapabilities is a Turing-class card, which accepts the modern NVENC
+// preset names and decodes 8-bit HEVC.
+func testCapabilities() Capabilities {
+	return Capabilities{ComputeCapability: 7.5, Device: "test card"}
+}
+
+// testHardwarePreset is a declarative format at the 1080p cap.
+func testHardwarePreset() Preset {
+	return Preset{
+		ID:        "hevc-1080p",
+		Name:      "test",
+		Codec:     "hevc",
+		Encoder:   EncoderHardware,
+		MaxHeight: 1080,
+		Quality:   Quality{CRF: 22, CQ: 22},
+		Speed:     "auto",
 	}
+}
+
+func TestBuildArgsScalesOnlyWhenTheSourceIsTaller(t *testing.T) {
+	preset := testHardwarePreset()
 
 	tall := EncodeSpec{
-		In: "/in.mkv", Out: "/out.mkv", SourceHeight: 2160, Preset: preset,
+		In: "/in.mkv", Out: "/out.mkv", Caps: testCapabilities(),
+		Source:      Source{Codec: "hevc", PixFmt: "yuv420p", Height: 2160},
+		Preset:      preset,
 		Audio:       []AudioTrack{{Source: 0, Codec: "aac", Channels: 2, Bitrate: "192k", Language: "eng", Default: true}},
 		MapChapters: true,
 	}
@@ -100,12 +118,12 @@ func TestBuildArgsScalesOnlyWhenTheSourceIsTaller(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildArgs: %v", err)
 	}
-	if !slices.Contains(args, "scale=-2:1080") {
-		t.Errorf("the scaling arguments are missing for a taller source: %v", args)
+	if !slices.Contains(args, "scale_cuda=-2:1080:interp_algo=bicubic") {
+		t.Errorf("the GPU scaler is missing for a taller source: %v", args)
 	}
 
 	short := tall
-	short.SourceHeight = 720
+	short.Source.Height = 720
 	args, err = BuildArgs(short)
 	if err != nil {
 		t.Fatalf("BuildArgs: %v", err)
@@ -117,8 +135,9 @@ func TestBuildArgsScalesOnlyWhenTheSourceIsTaller(t *testing.T) {
 
 func TestBuildArgsKeepsThePictureWhenTheFormatCopies(t *testing.T) {
 	spec := EncodeSpec{
-		In: "/in.mkv", Out: "/out.mkv", SourceHeight: 2160,
-		Preset:      Preset{ID: "copy", Args: []string{"-c:v", "copy"}},
+		In: "/in.mkv", Out: "/out.mkv",
+		Source:      Source{Codec: "hevc", PixFmt: "yuv420p", Height: 2160},
+		Preset:      Preset{ID: "copy", Codec: "copy"},
 		Audio:       []AudioTrack{{Source: 0, Codec: "aac", Channels: 2, Bitrate: "192k", Language: "eng", Default: true}},
 		MapChapters: true,
 	}
@@ -135,12 +154,11 @@ func TestBuildArgsKeepsThePictureWhenTheFormatCopies(t *testing.T) {
 func TestBuildArgsTrimsBeforeTheInput(t *testing.T) {
 	trim := domain.Trim{Start: 10 * time.Minute, Duration: 5 * time.Minute}
 	spec := EncodeSpec{
-		In: "/in.mkv", Out: "/out.mkv", SourceHeight: 1080,
-		Trim: &trim,
-		Preset: Preset{
-			ID:   "hevc-quality",
-			Args: []string{"-c:v", "libx265"},
-		},
+		In: "/in.mkv", Out: "/out.mkv",
+		Trim:        &trim,
+		Source:      Source{Codec: "mpeg2video", PixFmt: "yuv420p", Height: 1080},
+		Caps:        testCapabilities(),
+		Preset:      testHardwarePreset(),
 		Audio:       []AudioTrack{{Source: 0, Codec: "aac", Channels: 2, Bitrate: "192k", Language: "eng", Default: true}},
 		MapChapters: false,
 	}
@@ -149,11 +167,18 @@ func TestBuildArgsTrimsBeforeTheInput(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildArgs: %v", err)
 	}
-	if got := args[slices.Index(args, "-i")-4 : slices.Index(args, "-i")]; !slices.Equal(got, []string{"-ss", "600.000", "-t", "300.000"}) {
-		t.Errorf("the trim before -i is %v", got)
+	// The hardware arguments sit between the trim and the input: the trim
+	// seeks, the hardware arguments choose the decoder, and -i opens the
+	// file.
+	at := slices.Index(args, "-i")
+	if got := args[at-4 : at+1]; !slices.Equal(got, []string{"-hwaccel", "cuda", "-hwaccel_output_format", "cuda", "-i"}) {
+		t.Errorf("the hardware arguments are not directly before -i: %v", got)
 	}
-	at := slices.Index(args, "-map_chapters")
-	if at < 0 || args[at+1] != "-1" {
+	if got := args[at-8 : at-4]; !slices.Equal(got, []string{"-ss", "600.000", "-t", "300.000"}) {
+		t.Errorf("the trim before the hardware arguments is %v", got)
+	}
+	chapterAt := slices.Index(args, "-map_chapters")
+	if chapterAt < 0 || args[chapterAt+1] != "-1" {
 		t.Errorf("a split row must not map the source chapters: %v", args)
 	}
 }
@@ -190,8 +215,10 @@ func TestBuildArgsPrefersTheOperatorArguments(t *testing.T) {
 
 func TestBuildArgsOmitsAnEmptyAudioTitle(t *testing.T) {
 	spec := EncodeSpec{
-		In: "/in.mkv", Out: "/out.mkv", SourceHeight: 1080,
-		Preset:      Preset{ID: "hevc-quality", Args: []string{"-c:v", "libx265"}},
+		In: "/in.mkv", Out: "/out.mkv",
+		Source:      Source{Codec: "hevc", PixFmt: "yuv420p", Height: 1080},
+		Caps:        testCapabilities(),
+		Preset:      testHardwarePreset(),
 		Audio:       []AudioTrack{{Source: 1, Codec: "aac", Channels: 2, Bitrate: "192k", Language: "ger", Default: true}},
 		MapChapters: true,
 	}
@@ -211,9 +238,9 @@ func TestBuildArgsOmitsAnEmptyAudioTitle(t *testing.T) {
 }
 
 func TestValidateSpec(t *testing.T) {
-	preset := Preset{ID: "hevc-quality", Args: []string{"-c:v", "libx265"}}
+	preset := testHardwarePreset()
 	audio := []AudioTrack{{Source: 0, Codec: "aac", Channels: 2, Bitrate: "192k", Language: "eng", Default: true}}
-	valid := EncodeSpec{In: "/in.mkv", Out: "/out.mkv", Preset: preset, Audio: audio}
+	valid := EncodeSpec{In: "/in.mkv", Out: "/out.mkv", Preset: preset, Caps: testCapabilities(), Audio: audio}
 
 	cases := []struct {
 		name    string
@@ -223,7 +250,7 @@ func TestValidateSpec(t *testing.T) {
 		{"valid", valid, ""},
 		{"no input", EncodeSpec{Out: "/out.mkv", Preset: preset, Audio: audio}, "input path is empty"},
 		{"no output", EncodeSpec{In: "/in.mkv", Preset: preset, Audio: audio}, "output path is empty"},
-		{"no format", EncodeSpec{In: "/in.mkv", Out: "/out.mkv", Audio: audio}, "no arguments"},
+		{"no format", EncodeSpec{In: "/in.mkv", Out: "/out.mkv", Audio: audio}, "neither a codec nor arguments"},
 		{"two defaults", EncodeSpec{In: "/in.mkv", Out: "/out.mkv", Preset: preset,
 			Audio: []AudioTrack{audio[0], audio[0]}}, "exactly one"},
 		{"no default", EncodeSpec{In: "/in.mkv", Out: "/out.mkv", Preset: preset,
@@ -267,7 +294,8 @@ func TestEncodeReportsProgressAndProbesTheOutput(t *testing.T) {
 	var log strings.Builder
 	spec := EncodeSpec{
 		In: "/in.mkv", Out: "/out.mkv", Expected: 5 * time.Second,
-		Preset: Preset{ID: "hevc-quality", Args: []string{"-c:v", "libx265"}},
+		Preset: testHardwarePreset(),
+		Caps:   testCapabilities(),
 		Audio:  testAudioTracks(), MapChapters: true,
 		Log:      &log,
 		Progress: func(report domain.Progress) { progress = append(progress, report) },
@@ -315,8 +343,8 @@ func TestEncodeReadsTheClockWhenMicrosecondsAreMissing(t *testing.T) {
 	var progress []domain.Progress
 	spec := EncodeSpec{
 		In: "/in.mkv", Out: "/out.mkv", Expected: time.Minute,
-		Preset: Preset{ID: "hevc-quality", Args: []string{"-c:v", "libx265"}},
-		Audio:  testAudioTracks(), MapChapters: true,
+		Preset: testHardwarePreset(), Caps: testCapabilities(),
+		Audio: testAudioTracks(), MapChapters: true,
 		Progress: func(report domain.Progress) { progress = append(progress, report) },
 	}
 	if _, err := encoder.Encode(context.Background(), spec); err != nil {
@@ -335,8 +363,8 @@ func TestEncodeReportsTheFFmpegError(t *testing.T) {
 	encoder := testEncoder(t, runner, &fixedProber{})
 	spec := EncodeSpec{
 		In: "/in.mkv", Out: "/out.mkv", Expected: time.Minute,
-		Preset: Preset{ID: "hevc-quality", Args: []string{"-c:v", "libx265"}},
-		Audio:  testAudioTracks(), MapChapters: true,
+		Preset: testHardwarePreset(), Caps: testCapabilities(),
+		Audio: testAudioTracks(), MapChapters: true,
 	}
 
 	_, err := encoder.Encode(context.Background(), spec)
@@ -352,8 +380,8 @@ func TestEncodeReportsAFailingProbe(t *testing.T) {
 	encoder := testEncoder(t, &scriptedRunner{}, &fixedProber{err: errors.New("no video stream")})
 	spec := EncodeSpec{
 		In: "/in.mkv", Out: "/out.mkv", Expected: time.Minute,
-		Preset: Preset{ID: "hevc-quality", Args: []string{"-c:v", "libx265"}},
-		Audio:  testAudioTracks(), MapChapters: true,
+		Preset: testHardwarePreset(), Caps: testCapabilities(),
+		Audio: testAudioTracks(), MapChapters: true,
 	}
 
 	_, err := encoder.Encode(context.Background(), spec)
@@ -366,8 +394,8 @@ func TestEncodeRequiresAProber(t *testing.T) {
 	encoder := testEncoder(t, &scriptedRunner{}, nil)
 	spec := EncodeSpec{
 		In: "/in.mkv", Out: "/out.mkv", Expected: time.Minute,
-		Preset: Preset{ID: "hevc-quality", Args: []string{"-c:v", "libx265"}},
-		Audio:  testAudioTracks(), MapChapters: true,
+		Preset: testHardwarePreset(), Caps: testCapabilities(),
+		Audio: testAudioTracks(), MapChapters: true,
 	}
 
 	if _, err := encoder.Encode(context.Background(), spec); err == nil {
@@ -402,19 +430,19 @@ func TestEncodeWithTheSystemFFmpeg(t *testing.T) {
 		t.Fatalf("build the test input: %v: %s", err, output)
 	}
 
-	preset, ok := PresetByID("avc-quality")
+	preset, ok := PresetByID("avc-sw-source")
 	if !ok {
-		t.Fatalf("missing preset %q", "avc-quality")
+		t.Fatalf("missing preset %q", "avc-sw-source")
 	}
 
 	encoder := NewEncoder(nil, NewProber(nil, Options{Binary: ffprobePath}), Options{Binary: ffmpegPath})
 	out := filepath.Join(dir, "output.mkv")
 	spec := EncodeSpec{
-		In:           input,
-		Out:          out,
-		SourceHeight: 240,
-		Expected:     time.Second,
-		Preset:       preset,
+		In:       input,
+		Out:      out,
+		Source:   Source{Codec: "mpeg4", PixFmt: "yuv420p", Height: 240},
+		Expected: time.Second,
+		Preset:   preset,
 		Audio: []AudioTrack{
 			{Source: 0, Codec: "aac", Channels: 1, Bitrate: "128k", Language: "eng", Title: "Mono", Default: true},
 		},

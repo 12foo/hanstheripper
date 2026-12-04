@@ -114,15 +114,19 @@ type Track struct {
 	Language string
 	Title    string
 	Channels int
-	// Width and Height are filled for a video stream and are zero
-	// otherwise. The encoder needs the source height to decide whether a
-	// format's scaling arguments apply, and it verifies the height of the
-	// encoded picture against what it expected.
-	Width    int
-	Height   int
-	Lossless bool
-	Forced   bool
-	Default  bool
+	// Width, Height, FieldOrder, and PixFmt are filled for a video stream
+	// and are zero otherwise. The encoder needs the source height to decide
+	// whether a format's scaling arguments apply, and it verifies the height
+	// of the encoded picture against what it expected. FieldOrder and PixFmt
+	// decide whether the picture can be decoded on the GPU and whether it has
+	// to be deinterlaced first.
+	Width      int
+	Height     int
+	FieldOrder string
+	PixFmt     string
+	Lossless   bool
+	Forced     bool
+	Default    bool
 }
 
 // Chapter is one chapter mark of a media file.

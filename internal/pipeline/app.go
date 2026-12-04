@@ -213,6 +213,10 @@ func (a *App) Encoder() ffmpeg.Encoder {
 	return a.drivers.Encoder
 }
 
+// Caps returns what this machine's graphics hardware can do. The answer is
+// detected once per process and is the same for every encode.
+func (a *App) Caps() ffmpeg.Capabilities { return ffmpeg.CachedCapabilities() }
+
 // Bus returns the event bus that the HTTP event stream subscribes to.
 func (a *App) Bus() event.Bus { return a.deps.Bus }
 

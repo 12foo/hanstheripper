@@ -47,20 +47,21 @@ func TestPresetsAreWellFormed(t *testing.T) {
 		}
 		seen[preset.ID] = true
 
-		if len(preset.Args) == 0 {
-			t.Errorf("preset %q has no arguments", preset.ID)
-		}
-		for _, arg := range append(append([]string{}, preset.Args...), preset.ScalingArgs...) {
-			if arg == "-i" {
-				t.Errorf("preset %q contains -i, which the encoder supplies", preset.ID)
+		if !preset.isDeclarative() {
+			if len(preset.Args) == 0 {
+				t.Errorf("preset %q has neither a codec nor arguments", preset.ID)
 			}
-		}
-
-		// A cap without scaling arguments would promise a height it never
-		// produces, and scaling arguments without a cap would never be used.
-		if (preset.MaxHeight > 0) != (len(preset.ScalingArgs) > 0) {
-			t.Errorf("preset %q has max_height %d and %d scaling arguments; both or neither are expected",
-				preset.ID, preset.MaxHeight, len(preset.ScalingArgs))
+			for _, arg := range append(append([]string{}, preset.Args...), preset.ScalingArgs...) {
+				if arg == "-i" {
+					t.Errorf("preset %q contains -i, which the encoder supplies", preset.ID)
+				}
+			}
+			// A cap without scaling arguments would promise a height it never
+			// produces, and scaling arguments without a cap would never be used.
+			if (preset.MaxHeight > 0) != (len(preset.ScalingArgs) > 0) {
+				t.Errorf("preset %q has max_height %d and %d scaling arguments; both or neither are expected",
+					preset.ID, preset.MaxHeight, len(preset.ScalingArgs))
+			}
 		}
 		if preset.MaxHeight%2 != 0 {
 			t.Errorf("preset %q has an odd height cap %d", preset.ID, preset.MaxHeight)
@@ -144,9 +145,11 @@ func TestEncoderReportsVersion(t *testing.T) {
 
 func TestCheckPresetRunsThePreset(t *testing.T) {
 	path := fakeBinary(t, t.TempDir(), "ffmpeg", "exit 0")
-	preset, ok := PresetByID(DefaultPresetID)
+	// The default preset is a GPU format. A machine without an NVIDIA device
+	// would refuse it, so the check runs against the software format here.
+	preset, ok := PresetByID("hevc-sw-1080p")
 	if !ok {
-		t.Fatalf("missing default preset %q", DefaultPresetID)
+		t.Fatalf("missing preset %q", "hevc-sw-1080p")
 	}
 
 	if err := CheckPreset(context.Background(), path, preset); err != nil {
@@ -154,11 +157,30 @@ func TestCheckPresetRunsThePreset(t *testing.T) {
 	}
 }
 
-func TestCheckPresetReportsTheFFmpegError(t *testing.T) {
-	path := fakeBinary(t, t.TempDir(), "ffmpeg", "echo 'Unknown encoder' >&2\nexit 1")
+func TestCheckPresetRefusesHardwareWithoutAGPU(t *testing.T) {
+	path := fakeBinary(t, t.TempDir(), "ffmpeg", "exit 0")
 	preset, ok := PresetByID(DefaultPresetID)
 	if !ok {
 		t.Fatalf("missing default preset %q", DefaultPresetID)
+	}
+
+	// The check reads the cached capabilities of this machine. On a machine
+	// without an NVIDIA device the hardware format has to be refused with a
+	// message that names the reason instead of a failed encode hours later.
+	if CachedCapabilities().NVENC() {
+		t.Skip("this machine reports an NVIDIA device")
+	}
+	err := CheckPreset(context.Background(), path, preset)
+	if err == nil || !strings.Contains(err.Error(), "NVIDIA") {
+		t.Fatalf("CheckPreset = %v, want a message about the missing device", err)
+	}
+}
+
+func TestCheckPresetReportsTheFFmpegError(t *testing.T) {
+	path := fakeBinary(t, t.TempDir(), "ffmpeg", "echo 'Unknown encoder' >&2\nexit 1")
+	preset, ok := PresetByID("hevc-sw-1080p")
+	if !ok {
+		t.Fatalf("missing preset %q", "hevc-sw-1080p")
 	}
 
 	err := CheckPreset(context.Background(), path, preset)

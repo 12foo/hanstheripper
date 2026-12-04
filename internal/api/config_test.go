@@ -280,9 +280,8 @@ func TestPutConfigRoundTripsEncodeSettings(t *testing.T) {
 	if !ok {
 		t.Fatalf("config has no encode object: %v", data)
 	}
-	encode["video"].(map[string]any)["format"] = "avc-quality-1080p"
+	encode["video"].(map[string]any)["format"] = "avc-sw-1080p"
 	encode["custom_args"] = []string{"-c:v", "libx265", "-tune", "film"}
-	encode["hardware"].(map[string]any)["device"] = "/dev/dri/renderD128"
 
 	rec, _ := do(t, handler, http.MethodPut, "/api/config", data)
 	if rec.Code != http.StatusOK {
@@ -294,9 +293,8 @@ func TestPutConfigRoundTripsEncodeSettings(t *testing.T) {
 		t.Fatalf("reload config: %v", err)
 	}
 	want := config.Encode{
-		Video:      config.Video{Format: "avc-quality-1080p"},
+		Video:      config.Video{Format: "avc-sw-1080p"},
 		CustomArgs: []string{"-c:v", "libx265", "-tune", "film"},
-		Hardware:   config.Hardware{Device: "/dev/dri/renderD128"},
 	}
 	if !reflect.DeepEqual(loaded.Encode, want) {
 		t.Fatalf("encode settings did not survive the round trip:\ngot  %+v\nwant %+v", loaded.Encode, want)
@@ -331,8 +329,11 @@ func TestGetConfigOffersTheVideoFormats(t *testing.T) {
 		if got := entry["name"]; got != want[i].Name {
 			t.Errorf("preset %d name = %v, want %q", i, got, want[i].Name)
 		}
-		if _, ok := entry["args"].([]any); !ok {
-			t.Errorf("preset %q has no argument list", want[i].ID)
+		if got := entry["codec"]; got != want[i].Codec {
+			t.Errorf("preset %d codec = %v, want %q", i, got, want[i].Codec)
+		}
+		if got := entry["encoder"]; got != string(want[i].Encoder) {
+			t.Errorf("preset %d encoder = %v, want %q", i, got, want[i].Encoder)
 		}
 	}
 }
@@ -505,6 +506,8 @@ func TestPutConfigRequiresRestartForDatabasePath(t *testing.T) {
 	}
 }
 
+// TestCheckVideoFormatSucceeds runs the check against a software format,
+// because a hardware format is refused on a machine without an NVIDIA device.
 func TestCheckVideoFormatSucceeds(t *testing.T) {
 	cfg := runningConfig(t)
 	cfg.FFmpeg = filepath.Join(t.TempDir(), "ffmpeg")
@@ -513,7 +516,7 @@ func TestCheckVideoFormatSucceeds(t *testing.T) {
 	}
 
 	rec, body := do(t, newHandler(t, cfg, filepath.Join(t.TempDir(), "absent.toml")),
-		http.MethodGet, "/api/config/check-video-format?format="+ffmpeg.DefaultPresetID, nil)
+		http.MethodGet, "/api/config/check-video-format?format=hevc-sw-1080p", nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET = %d, body %s", rec.Code, rec.Body.String())
 	}
@@ -530,7 +533,7 @@ func TestCheckVideoFormatReportsFailure(t *testing.T) {
 	}
 
 	rec, body := do(t, newHandler(t, cfg, filepath.Join(t.TempDir(), "absent.toml")),
-		http.MethodGet, "/api/config/check-video-format?format="+ffmpeg.DefaultPresetID, nil)
+		http.MethodGet, "/api/config/check-video-format?format=hevc-sw-1080p", nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET = %d, body %s", rec.Code, rec.Body.String())
 	}

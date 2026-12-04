@@ -31,21 +31,11 @@ type AudioTarget struct {
 // It names one of the formats that ffmpeg.Presets offers, and the encoder owns
 // the flags of those formats. The file therefore never carries ffmpeg options
 // for the video, which is what lets the encoder reason about the result: it
-// knows whether the picture may be filtered and how tall it may become.
+// knows which codec, which encoder family, whether the picture may be filtered,
+// and how tall it may become.
 type Video struct {
-	// Format is the ID of one of ffmpeg.Presets, for example "hevc-quality".
+	// Format is the ID of one of ffmpeg.Presets, for example "hevc-1080p".
 	Format string `toml:"format"`
-}
-
-// Hardware is reserved for hardware-accelerated encoding.
-//
-// Nothing reads these fields yet. Enabling the flag is rejected rather than
-// ignored, because a configuration file must not claim an acceleration the
-// encoder does not perform. The fields exist now so that turning hardware
-// support on later is a code change and not another change to the file format.
-type Hardware struct {
-	Enabled bool   `toml:"enabled"`
-	Device  string `toml:"device"`
 }
 
 // Encode is how one encoded file is produced.
@@ -56,7 +46,6 @@ type Encode struct {
 	// encoder still adds the input, the trim, the chapter mapping, the
 	// progress output, and the output path. The list must not contain "-i".
 	CustomArgs []string `toml:"custom_args"`
-	Hardware   Hardware `toml:"hardware"`
 }
 
 // Config is the whole configuration. The running process keeps one copy in a
@@ -207,7 +196,6 @@ func (c *Config) Normalize() {
 
 	c.Encode.Video.Format = strings.ToLower(strings.TrimSpace(c.Encode.Video.Format))
 	c.Encode.CustomArgs = emptyToNil(c.Encode.CustomArgs)
-	c.Encode.Hardware.Device = strings.TrimSpace(c.Encode.Hardware.Device)
 }
 
 // emptyToNil makes a list that is written as an empty table entry the same as
@@ -348,10 +336,6 @@ func (c Config) Validate() error {
 		if !slices.Contains(formats, c.Encode.Video.Format) {
 			add("encode.video.format must be one of %s, found %q", strings.Join(formats, ", "), c.Encode.Video.Format)
 		}
-	}
-
-	if c.Encode.Hardware.Enabled {
-		add("encode.hardware.enabled is not supported yet: hardware encoding is not implemented")
 	}
 
 	for _, arg := range c.Encode.CustomArgs {
